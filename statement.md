@@ -59,10 +59,91 @@ MXM 和 VXM 都有自己的指令队列，在发射计算指令时，ISU 会将�
 
 每个 KDT-GPU 的 SM 内部都有一块大小为 512 KB (524288 Bytes) 的 Scratchpad memory（SPM），负责存储 MXM 和 VXM 的输入和输出。这块 SPM 的带宽是无限的，读取延迟为 0。
 
-
 ## 编程模型
 
+这一章会大体概括 KDT-DSL 的编程模型。
+
+KDT-DSL 是一种面向数据块（Tile）的编程语言，设计目标是让用户能够方便地描述数据块之间的计算和数据传输。每一个使用 KDT-DSL 编写的 Kernel 在运行时都会启动指定个数个 Job，每个 Job 会被分配到某一个 SM 上执行，每个 SM 每一时刻最多只能执行一个 Job。如果有多个 Job 被分配到同一个 SM 上，那么这些 Job 会被顺序执行。
+
+从最外层来看，KDT-DSL 包含两个部分：对于 Job 内部计算细节的描述，以及应该启动多少个 Job，其接口如下：
+
+```python
+def calculate_num_jobs(task_args: dict[str, ...]) -> int:
+    # 计算应该启动多少个 job 并返回
+    # num_jobs = ...
+    return num_jobs
+
+@kdt.kernel(num_jobs_calculator=calculate_num_jobs)
+def my_kernel(...):
+    # 这里是 job 内部的计算逻辑
+    ...
+```
+
+在 Job 的计算逻辑内部，你可以调用各种 KDT-DSL 指令来描述计算和数据传输。
+
+在 KDT-DSL 中，所有的数据均以“数据块”（Tile）的形式进行处理。每个数据块都是一个多维数组，包含若干个元素。数据块的形状（shape）和数据类型（dtype）均可以自定义。KDT-DSL 支持以下几种数据类型：
+
 ## KDT-DSL 介绍
+
+### 数据块创建指令
+
+#### `kdt.alloc_spm`
+
+```python
+kdt.alloc_spm(shape: tuple[int, ...], dtype: str, init_value: optional = None) -> Tile
+```
+
+```python
+tile = kdt.alloc_spm((16, 16), dtype='float32', init_value=0.0)
+```
+
+### 计算指令
+
+#### `kdt.exp`
+
+使用 2 以外的底数会变慢
+
+#### `kdt.log`
+
+#### `kdt.pow`
+
+#### `kdt.max`
+
+#### `kdt.min`
+
+#### `kdt.matmul`
+
+#### `kdt.add` / `kdt.sub` / `kdt.mul` / `kdt.div` / `kdt.fma`
+
+#### `kdt.le` / `kdt.leq` / `kdt.eq` / `kdt.neq`
+
+#### `kdt.and` / `kdt.or`
+
+#### `kdt.cast`
+
+### 选择指令
+
+#### `kdt.where`
+
+### 形状变换指令
+
+#### `kdt.view_as`
+
+#### `kdt.broadcast_to`
+
+#### `kdt.reduction`
+
+### 数据传输指令
+
+数据传输指令包括两个：`kdt.load`（将数据从显存搬运至 SM 内部的 SPM），以及 `kdt.store`（将数据从 SPM 搬运至显存）。
+
+#### `kdt.load`
+
+#### `kdt.store`
+
+### 控制流指令
+
+#### `kdt.range`
 
 ## 测试点与评分标准
 
