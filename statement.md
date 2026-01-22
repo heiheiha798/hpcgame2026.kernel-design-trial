@@ -55,10 +55,6 @@ MXM 和 VXM 都有自己的指令队列，在发射计算指令时，ISU 会将�
 
 请注意，由于 KDT-GPU 是“顺序发射”的，因此哪怕 [4] 不依赖于 [1] 或 [2]，ISU 也不会在发射 [3] 之前就发射 [4]。
 
-## KDT-GPU 指令单元吞吐
-
-每个 KDT-GPU 的 SM 内部都有一块大小为 512 KB (524288 Bytes) 的 Scratchpad memory（SPM），负责存储 MXM 和 VXM 的输入和输出。这块 SPM 的带宽是无限的，读取延迟为 0。
-
 ## 编程模型
 
 这一章会大体概括 KDT-DSL 的编程模型。
@@ -81,7 +77,16 @@ def my_kernel(...):
 
 在 Job 的计算逻辑内部，你可以调用各种 KDT-DSL 指令来描述计算和数据传输。
 
-在 KDT-DSL 中，所有的数据均以“数据块”（Tile）的形式进行处理。每个数据块都是一个多维数组，包含若干个元素。数据块的形状（shape）和数据类型（dtype）均可以自定义。KDT-DSL 支持以下几种数据类型：
+在 KDT-DSL 中，所有的数据均以“数据块”（Tile）的形式进行处理。每个数据块都是一个张量（Tensor, 可以理解为“多维数组”），包含若干个元素。数据块的形状（shape）可以自定义。为了简化题目，KDT-DSL 中的数据块仅支持一种数据类型：32 为浮点数（`float32`）。这个浮点数等价于 C++ 中的 float 类型，遵循 [IEEE-754 标准](https://en.wikipedia.org/wiki/IEEE_754)。每个数据块要么位于全局显存上，要么位于 SM 内部的 SPM 上。算子的输入输出数据块均位于显存上，而中间计算过程中产生的临时数据则可以暂时存储在 SPM 上面。
+
+由于 KDT-DSL 中所有的计算指令的输入、输出都必须是 SPM 上的数据块（而不能是显存上的数据块），因此在进行计算之前，必须先将显存上的数据块搬运到 SPM 上；计算完成之后，如果需要将结果保存回显存，也需要将 SPM 上的数据块搬运回显存。因此，从一个高层次视角上来看，一个 KDT-DSL 算子的大致流程如下：
+
+- 使用 `kdt.alloc_spm` 指令在 SPM 上分配若干个数据块，用于存储中间结果。
+- 使用 `kdt.load` 指令将显存上的输入数据块搬运到 SPM 上。
+- 使用各种计算指令（比如 `kdt.add`, `kdt.matmul` 等）对 SPM 上的数据块进行计算，产生中间结果。
+- 使用 `kdt.store` 指令将 SPM 上的结果数据块搬运回显存。
+
+由于 SPM 的容量有限（每个 SM 的 SPM 只有 1024 KB[TODO Check]），因此可能需要对输入数据进行分块处理，将输入数据切成小块并逐块搬运和计算。
 
 ## KDT-DSL 介绍
 
@@ -90,16 +95,99 @@ def my_kernel(...):
 #### `kdt.alloc_spm`
 
 ```python
-kdt.alloc_spm(shape: tuple[int, ...], dtype: str, init_value: optional = None) -> Tile
+kdt.alloc_spm(shape: tuple[int, ...], init_value: optional = None) -> Tile
 ```
 
+在 SPM 中分配一个数据块，其形状为 `shape`。如果提供了 `init_value`，则将数据块中的所有元素初始化为 `init_value`。其占用的 SPM 空间大小为 `shape` 中各维度乘积再乘以 4（每个 float32 占用 4 字节）。返回值为一个数据块对象（Tile）。
+
+`kdt.alloc_spm` 只能出现在一个 KDT-DSL kernel 的顶层，也即，不能出现在任何控制流语句（比如循环）内部。
+
+示例：
+
 ```python
-tile = kdt.alloc_spm((16, 16), dtype='float32', init_value=0.0)
+tile = kdt.alloc_spm((16, 16), dtype='float32', init_value=0.0) # 分配一个 16x16 的数据块，并将其初始化为 0.0。该数据块占用 16*16*4 = 1024 字节的 SPM 空间。
+```
+
+### 形状变换指令
+
+#### `kdt.view_as`
+
+```python
+kdt.view_as(x: Tile, new_shape: tuple[int, ...]) -> Tile
+```
+
+将数据块 `x` 中的数据重新解释为形状为 `new_shape` 的数据块。`new_shape` 中各维度的乘积必须等于 `x` 的元素总数。返回值为一个新的数据块。这个“新的数据块”不占用任何额外的 SPM 空间，只是对原数据块的一种新的视图（view）。
+
+如果 `x` 或 `new_shape` 是高维的，那么会先将二者按照行优先（row-major）的顺序展平为一维数组，然后再进行形状变换。比如，若 `x = [[1, 2], [3, 4]]`，那么 `kdt.view_as(x, (4, ))` 的结果为 `[1, 2, 3, 4]`。
+
+在编写具体 kernel 时，该操作经常被用来向一个 Tile 的形状中插入或删除维度为 1 的轴，从而方便后续的广播计算，作用类似 `torch.squeeze` 和 `torch.unsqueeze`。
+
+示例：
+
+```python
+x = kdt.alloc_spm((2, 3))  # 分配一个 2x3 的数据块
+# 这里假设 x 的内容为 [[1, 2, 3], [4, 5, 6]]
+y = kdt.view_as(x, (3, 2))  # 将 x 重新解释为 3x2 的数据块
+# 现在 y 的内容为 [[1, 2], [3, 4], [5, 6]]
+```
+
+#### `kdt.broadcast_to`
+
+```python
+kdt.broadcast_to(x: Tile, new_shape: tuple[int, ...]) -> Tile
+```
+
+将数据块 `x` 广播（broadcast）为形状为 `new_shape` 的数据块。`new_shape` 的维度必须与 `x` 相同，且满足以下要求：
+
+- 如果 `x` 在某个维度上的大小为 1，那么 `new_shape` 在该维度上的大小可以是任意正整数。（也即，在该维度上进行广播）
+- 如果 `x` 在某个维度上的大小大于 1，那么 `new_shape` 在该维度上的大小必须与 `x` 相同。
+
+生成的 Tile 不占用任何额外的 SPM 空间，只是对原数据块的一种新的视图（view）。
+
+示例：
+
+```python
+x = kdt.alloc_spm((1, 3))  # 分配一个 1x3 的数据块
+# 这里假设 x 的内容为 [[1, 2, 3]]
+y = kdt.broadcast_to(x, (4, 3))  # 将 x 广播为 4x3 的数据块
+# 现在 y 的的内容为 [[1, 2, 3],
+#                  [1, 2, 3],
+#                  [1, 2, 3],
+#                  [1, 2, 3]]
+```
+
+#### `kdt.reduction`
+
+```python
+kdt.reduction(x: Tile, axis: tuple[int, ...] | int, op: str) -> Tile
+```
+
+对数据块 `x` 在指定的 `axis` 维度上进行归约（reduction）操作，归约操作由参数 `op` 指定，可以是以下几种：
+
+- `'sum'`：求和
+- `'max'`：求最大值
+- `'min'`：求最小值
+
+返回值为一个新的数据块，其形状为 `x` 的形状中去掉 `axis` 维度后的形状。
+
+示例：
+
+```python
+x = kdt.alloc_spm((2, 3))  # 分配一个 2x3 的数据块
+# 这里假设 x 的内容为 [[1, 2, 3], [4, 5, 6]]
+y = kdt.reduction(x, axis=0, op='sum')  # 对 x 在第 0 维度上求和
+# 现在 y 的内容为 [5, 7, 9]
+z = kdt.reduction(x, axis=1, op='max')  # 对 x 在第 1 维度上求最大值
+# 现在 z 的内容为 [3, 6]
 ```
 
 ### 计算指令
 
 #### `kdt.exp`
+
+```python
+kdt.exp(x: TileView, out: Tile)
+```
 
 使用 2 以外的底数会变慢
 
@@ -125,14 +213,6 @@ tile = kdt.alloc_spm((16, 16), dtype='float32', init_value=0.0)
 
 #### `kdt.where`
 
-### 形状变换指令
-
-#### `kdt.view_as`
-
-#### `kdt.broadcast_to`
-
-#### `kdt.reduction`
-
 ### 数据传输指令
 
 数据传输指令包括两个：`kdt.load`（将数据从显存搬运至 SM 内部的 SPM），以及 `kdt.store`（将数据从 SPM 搬运至显存）。
@@ -145,11 +225,24 @@ tile = kdt.alloc_spm((16, 16), dtype='float32', init_value=0.0)
 
 #### `kdt.range`
 
+### 调试指令
+
+#### `kdt.print`
+
+
+## KDT-GPU 指令单元吞吐
+
+每个 KDT-GPU 的 SM 内部都有一块大小为 1024 KB (1048576 Bytes) 的 Scratchpad memory（SPM），负责存储 MXM 和 VXM 的输入和输出。这块 SPM 的带宽是无限的，读取延迟为 0。
+
 ## 测试点与评分标准
 
 ## 参考资料与备注
 
+参考资料：
+
+
 备注：
 - 本题目中的 KDT-DSL 是我们专门为这道题目设计的一个简化版的 GPU kernel 设计语言，并不对应任何现有的实际编程语言。
 - 本题目中的 GPU 体系结构模型是一个高度简化的版本，简化得甚至不太符合实际的 GPU 设计，仅用于教学和练习目的。说实话，比起 GPU，这个模型更像是一个位于 NVIDIA GPU、Google TPU、华为昇腾等硬件之间的“中间版”。
+- 为了简化题目，本题目中的数据块只有 `float32` 一种数据类型。实际的 GPU 通常会支持多种数据类型，比如 `float8_e4m3`, `float16`，`bfloat16`，等等。在某些时候，使用更低精度的数据类型可以显著提升性能。
 - 如果你真的想涉足 GPU 编程，想像这道题一样精细控制算子内部设计，但又不想接触繁杂的 CUDA / CuTe / CUTLASS，那么建议尝试 [TileLang](https://github.com/tile-ai/tilelang)。
