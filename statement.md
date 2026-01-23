@@ -18,48 +18,13 @@
     3. 根据上述两个指标打分。
 - 准备好之后，就可以提交你的设计了！我们会根据你的设计进行评测，并给出反馈。理论上评测机返回的得分应该和你本地模拟器跑出来的结果是一致的。
 
-## GPU 体系结构建模
-
-在介绍 KDT-DSL 之前，我们先简单介绍一下我们所使用的 GPU（下文称为 KDT-GPU）体系结构模型。这个模型是一个高度简化的版本，主要目的是让你能够专注于算子设计，而不需要过多关注底层硬件细节。
-
-KDT-GPU 包含两个关键组件：SM（可以理解为某种意义上的“计算核心”）和显存。其中，SM 负责发射各种指令，进行计算任务，而显存则负责存储数据。SM 和显存之间通过一个高带宽的总线连接，这个总线的带宽、以及显存的带宽均是无限的，但每次传输的延迟均为 $L_{mem}$ 个时钟周期，其中 $L_{mem}$ 是一个预定义的常数，在不同测试点中不同。这意味着，当 SM 发起一次内存访问请求后，需要等待 $L_{mem}$ 个时钟周期才能收到数据。
-
-每个 SM 内部包含四个单元：向量计算单元（VXM）、矩阵乘法计算单元（MXM）、片上存储（Scratchpad memory, SPM）以及指令发射调度单元（Issue & scheduling unit, ISU）。其中，MXM 能且仅能负责计算矩阵乘法指令 `kdt.matmul`，而 VXM 则负责其他所有计算指令（包括向量加法、标量乘法等）。MXM 和 VXM 的输入、输出均为 SPM，访存指令则是在 SPM 和显存之间来回搬运数据。整个 KDT-GPU 包含若干 SM，不同 SM 之间是完全独立的，互不干扰。每个 SM 都有自己的 MXM, VXM, SPM 和 ISU。
-
-每个 SM 内部拥有一指令发射调度单元（ISU），负责本 SM 的指令的发射与调度。每个 SM 的 ISU 内部都会维护一个 32 位的特殊寄存器 Program Counter (PC)，初始值为 0。在运行时，ISU 会反复进行以下工作：
-
-- 读取并解析当前 PC 指向的 KDT-DSL 指令。
-- 如果这条指令是计算指令（比如计算两个小块的矩阵乘法），则将这条指令发射到对应的计算单元（MXM 或 VXM），并让 PC 指向下一条指令。
-- 如果这条指令是控制流指令（比如跳转指令），则根据指令的语义修改 PC 的值，从而实现跳转等控制流操作。
-
-KDT-GPU 遵循着“顺序发射，乱序执行”的逻辑，也即，只要一条指令不依赖于之前的指令的数据，那么它就可以立刻发射，无需等待之前的指令执行完成；如果一条指令依赖于之前的某条指令，那么它需要等待被依赖的指令执行完成后才能发射，后面的指令也不能先于这条指令发射。
-
-MXM 和 VXM 都有自己的指令队列，在发射计算指令时，ISU 会将这条计算指令放入 MXM 或 VXM 的指令队列中。MXM 和 VXM 会按照“先进先出”的顺序，依次处理自己的指令队列中的每条指令。
-
-举个例子，对于以下代码（代码前的中括号代表行号）：
-
-```python
-[1] out1 = kdt.add(a, b)
-[2] out2 = kdt.matmul(a, b)
-[3] out3 = kdt.mul(out1, c)
-[4] out4 = kdt.sub(a, b)
-```
-
-那么，KDT-GPU 的执行顺序如下：
-
-- 初始时，PC 指向 [1]
-- 发射 [1]，向 VXM 中提交 `out = a+b` 计算任务，将 PC 更新至 [2]
-- 发现 [2] 不依赖 [1] 的数据，所以无需等待 [1] 完成，直接向 MXM 提交计算 `out2 = matmul(a, b)` 的计算任务，并将 PC 更新至 [3]
-- 发现 [3] 依赖于 [1] 的输出，因此等待 [1] 执行完成，然后向 VXM 提交 `out3 = out1 * c` 的计算任务，并将 PC 更新至 [4]
-- 发现 [4] 不依赖于之前的任何指令的输出，因此直接向 VXM 提交 `out4 = a - b` 的计算任务
-
-请注意，由于 KDT-GPU 是“顺序发射”的，因此哪怕 [4] 不依赖于 [1] 或 [2]，ISU 也不会在发射 [3] 之前就发射 [4]。
-
 ## 编程模型
 
-这一章会大体概括 KDT-DSL 的编程模型。
+这一章会大体概括 KDT-DSL 的编程模型。看完了这部分内容，你应该有能力写出正确的 KDT-DSL 代码。
 
-KDT-DSL 是一种面向数据块（Tile）的编程语言，设计目标是让用户能够方便地描述数据块之间的计算和数据传输。每一个使用 KDT-DSL 编写的 Kernel 在运行时都会启动指定个数个 Job，每个 Job 会被分配到某一个 SM 上执行，每个 SM 每一时刻最多只能执行一个 Job。如果有多个 Job 被分配到同一个 SM 上，那么这些 Job 会被顺序执行。
+KDT-GPU 大体上分为两个组件：SM（Streaming Multiprocessor，流式多处理器）和显存（Global Memory）。显存负责存储全局的输出、输出数据，而 SM 则负责执行计算任务、以及使用 SM 内部的片上存储（Scratchpad memory, SPM）来存储临时的输出、输出设备。每个 KDT-GPU 上只有一个显存，但可以包含多个 SM，每个 SM 独立运作。
+
+每一个使用 KDT-DSL 编写的 Kernel 在运行时都会启动指定个数个 Job，每个 Job 会被分配到某一个 SM 上执行，每个 SM 每一时刻最多只能执行一个 Job。如果有多个 Job 被分配到同一个 SM 上，那么这些 Job 会被顺序执行。
 
 从最外层来看，KDT-DSL 包含两个部分：对于 Job 内部计算细节的描述，以及应该启动多少个 Job，其接口如下：
 
@@ -77,7 +42,7 @@ def my_kernel(...):
 
 在 Job 的计算逻辑内部，你可以调用各种 KDT-DSL 指令来描述计算和数据传输。
 
-在 KDT-DSL 中，所有的数据均以“数据块”（Tile）的形式进行处理。每个数据块都是一个张量（Tensor, 可以理解为“多维数组”），包含若干个元素。数据块的形状（shape）可以自定义。为了简化题目，KDT-DSL 中的数据块仅支持一种数据类型：32 为浮点数（`float32`）。这个浮点数等价于 C++ 中的 float 类型，遵循 [IEEE-754 标准](https://en.wikipedia.org/wiki/IEEE_754)。每个数据块要么位于全局显存上，要么位于 SM 内部的 SPM 上。算子的输入输出数据块均位于显存上，而中间计算过程中产生的临时数据则可以暂时存储在 SPM 上面。
+KDT-DSL 是一种面向数据块（Tile）的编程语言，在 KDT-DSL 中，所有的数据均以“数据块”（Tile）的形式进行处理。每个数据块都是一个张量（Tensor, 可以理解为“多维数组”），包含若干个元素。数据块的形状（shape）可以自定义。为了简化题目，KDT-DSL 中的数据块仅支持一种数据类型：32 为浮点数（`float32`）。这个浮点数等价于 C++ 中的 float 类型，遵循 [IEEE-754 标准](https://en.wikipedia.org/wiki/IEEE_754)。每个数据块要么位于全局显存上，要么位于 SM 内部的 SPM 上。算子的输入输出数据块均位于显存上，而中间计算过程中产生的临时数据则可以暂时存储在 SPM 上面。
 
 由于 KDT-DSL 中所有的计算指令的输入、输出都必须是 SPM 上的数据块（而不能是显存上的数据块），因此在进行计算之前，必须先将显存上的数据块搬运到 SPM 上；计算完成之后，如果需要将结果保存回显存，也需要将 SPM 上的数据块搬运回显存。因此，从一个高层次视角上来看，一个 KDT-DSL 算子的大致流程如下：
 
@@ -95,10 +60,10 @@ def my_kernel(...):
 #### `kdt.alloc_spm`
 
 ```python
-kdt.alloc_spm(shape: tuple[int, ...], init_value: optional = None) -> Tile
+kdt.alloc_spm(shape: tuple[int, ...], init_value: optional = None, dtype: str = "float") -> Tile
 ```
 
-在 SPM 中分配一个数据块，其形状为 `shape`。如果提供了 `init_value`，则将数据块中的所有元素初始化为 `init_value`。其占用的 SPM 空间大小为 `shape` 中各维度乘积再乘以 4（每个 float32 占用 4 字节）。返回值为一个数据块对象（Tile）。
+在 SPM 中分配一个数据块，其形状为 `shape`。如果提供了 `init_value`，则将数据块中的所有元素初始化为 `init_value`。其占用的 SPM 空间大小为 `shape` 中各维度乘积再乘以每个元素的大小（每个 float 占用 4 字节，每个 bool 占用一字节）。返回值为一个数据块对象（Tile）。
 
 `kdt.alloc_spm` 只能出现在一个 KDT-DSL kernel 的顶层，也即，不能出现在任何控制流语句（比如循环）内部。
 
@@ -106,6 +71,7 @@ kdt.alloc_spm(shape: tuple[int, ...], init_value: optional = None) -> Tile
 
 ```python
 tile = kdt.alloc_spm((16, 16), dtype='float32', init_value=0.0) # 分配一个 16x16 的数据块，并将其初始化为 0.0。该数据块占用 16*16*4 = 1024 字节的 SPM 空间。
+tile = kdt.alloc_spm((32, ), dtype='bool') # 分配一个包含 32 个布尔值的一维数据块。该数据块占用 32*1 = 32 字节的 SPM 空间。
 ```
 
 ### 形状变换指令
@@ -159,7 +125,7 @@ y = kdt.broadcast_to(x, (4, 3))  # 将 x 广播为 4x3 的数据块
 #### `kdt.reduction`
 
 ```python
-kdt.reduction(x: Tile, axis: tuple[int, ...] | int, op: str) -> Tile
+kdt.reduction(x: Tile, axis: tuple[int, ...] | int, op: str, out: Tile)
 ```
 
 对数据块 `x` 在指定的 `axis` 维度上进行归约（reduction）操作，归约操作由参数 `op` 指定，可以是以下几种：
@@ -168,58 +134,193 @@ kdt.reduction(x: Tile, axis: tuple[int, ...] | int, op: str) -> Tile
 - `'max'`：求最大值
 - `'min'`：求最小值
 
-返回值为一个新的数据块，其形状为 `x` 的形状中去掉 `axis` 维度后的形状。
+`out` 应为一个数据块，其形状为 `x` 的形状中去掉 `axis` 维度后的形状。
 
 示例：
 
 ```python
 x = kdt.alloc_spm((2, 3))  # 分配一个 2x3 的数据块
 # 这里假设 x 的内容为 [[1, 2, 3], [4, 5, 6]]
-y = kdt.reduction(x, axis=0, op='sum')  # 对 x 在第 0 维度上求和
+
+y = kdt.alloc_spm((3, ))  # 分配一个 3 元素的一维数据块用于存储结果
+kdt.reduction(x, axis=0, op='sum', out=y)  # 对 x 在第 0 维度上求和
 # 现在 y 的内容为 [5, 7, 9]
-z = kdt.reduction(x, axis=1, op='max')  # 对 x 在第 1 维度上求最大值
+
+z = kdt.alloc_spm((2, ))  # 分配一个 2 元素的一维数据块用于存储结果
+kdt.reduction(x, axis=1, op='max', out=z)  # 对 x 在第 1 维度上求最大值
 # 现在 z 的内容为 [3, 6]
+```
+
+#### `kdt.transpose`
+
+```python
+kdt.transpose(x: Tile, axis0: int, axis1: int) -> Tile
+```
+
+交换数据块 `x` 在 `axis0` 和 `axis1` 维度上的数据。返回值为一个新的数据块，形状为交换后的形状。
+
+示例：
+
+```python
+x = kdt.alloc_spm((2, 3))  # 分配一个 2x3 的数据块
+# 这里假设 x 的内容为 [[1, 2, 3], [4, 5, 6]]
+y = kdt.transpose(x, 0, 1)  # 交换第 0 和第 1 维度
+# 现在 y 的内容为 [[1, 4],
+#                  [2, 5],
+#                  [3, 6]]
+```
+
+#### `kdt.slice`
+
+```python
+kdt.slice(x: Tile, axis: int, start: int, end: int) -> Tile
+```
+
+对数据块 `x` 在指定的 `axis` 维度上进行切片，返回从 `start`（包含）到 `end`（不包含）之间的子数据块。返回值为一个新的数据块，形状为切片后的形状。
+
+示例：
+
+```python
+x = kdt.alloc_spm((4, 3))  # 分配一个 4x3 的数据块
+# 这里假设 x 的内容为 [[1, 2, 3],
+#                  [4, 5, 6],
+#                  [7, 8, 9],
+#                  [10, 11, 12]]
+y = kdt.slice(x, axis=0, start=1, end=3)  # 对 x 在第 0 维度上切片，取第 1 行到第 3 行
+# 现在 y 的内容为 [[4, 5, 6],
+#                  [7, 8, 9]]
+```
+
+**KDT-DSL 支持 Python 的列表切片（也即，类似 `x[:, 1:10, 3]` 这种写法）**，比如
+
+```python
+x = kdt.alloc_spm((20, 20, 20))
+y = x[:, 1:10, 3]
 ```
 
 ### 计算指令
 
+对于所有计算指令，输入和输出均为 SPM 上的数据块；并且，除了 `matmul` 指令之外，所有计算指令的输入、输出数据块的形状必须完全相同。
+
 #### `kdt.exp`
 
 ```python
-kdt.exp(x: TileView, out: Tile)
+kdt.exp(x: Tile, out: Tile, base: float)
 ```
 
-使用 2 以外的底数会变慢
+计算 $out = base^{x}$，其中 `base` 必须大于 0。
 
 #### `kdt.log`
 
+```python
+kdt.log(x: Tile, out: Tile, base: float)
+```
+
+计算 $out = \log_{base}(x)$，其中 `base` 必须大于 0 且不等于 1。
+
 #### `kdt.pow`
 
-#### `kdt.max`
+```python
+kdt.pow(x: Tile, y: Tile, out: Tile)
+```
+计算 $out = x^{y}$。
 
-#### `kdt.min`
+#### `kdt.max` / `kdt.min`
+
+```python
+kdt.max(x: Tile, y: Tile, out: Tile)
+kdt.min(x: Tile, y: Tile, out: Tile)
+```
+
+计算 $out = \max(x, y)$ 或 $out = \min(x, y)$。
 
 #### `kdt.matmul`
 
+```python
+kdt.matmul(a: Tile, b: Tile, out: Tile)
+```
+
+计算矩阵乘法 $out = a \times b$。假设 `a` 的形状为 `(M, K)`，`b` 的形状为 `(K, N)`，那么 `out` 的形状必须为 `(M, N)`。
+
 #### `kdt.add` / `kdt.sub` / `kdt.mul` / `kdt.div` / `kdt.fma`
+
+```python
+kdt.add(x: Tile, y: Tile, out: Tile)
+kdt.sub(x: Tile, y: Tile, out: Tile)
+kdt.mul(x: Tile, y: Tile, out: Tile)
+kdt.div(x: Tile, y: Tile, out: Tile)
+kdt.fma(x: Tile, y: Tile, z: Tile, out: Tile)
+```
+
+分别计算 $out = x + y$，$out = x - y$，$out = x * y$，$out = x / y$，以及 $out = x * y + z$。
 
 #### `kdt.le` / `kdt.leq` / `kdt.eq` / `kdt.neq`
 
+```python
+kdt.le(x: Tile, y: Tile, out: Tile)
+kdt.leq(x: Tile, y: Tile, out: Tile)
+kdt.eq(x: Tile, y: Tile, out: Tile)
+kdt.neq(x: Tile, y: Tile, out: Tile)
+```
+
+分别计算 $out = (x < y)$，$out = (x \leq y)$，$out = (x == y)$，以及 $out = (x \neq y)$。`out` 必须为布尔类型的数据块，`x` 和 `y` 必须为浮点类型的数据块。
+
 #### `kdt.and` / `kdt.or`
 
-#### `kdt.cast`
+```python
+kdt.and(x: Tile, y: Tile, out: Tile)
+kdt.or(x: Tile, y: Tile, out: Tile)
+```
+
+分别计算 $out = (x \&\& y)$ 和 $out = (x || y)$。`x`，`y` 和 `out` 均必须为布尔类型的数据块。
 
 ### 选择指令
 
 #### `kdt.where`
 
+```python
+kdt.where(cond: Tile, x: Tile, y: Tile, out: Tile)
+```
+
+根据条件数据块 `cond` 的值，从数据块 `x` 和 `y` 中选择元素填充到 `out` 中。具体来说，对于 `cond` 中的每个元素：
+- 如果该元素为 True，则将对应位置的 `x` 中的元素赋值给 `out`。
+- 如果该元素为 False，则将对应位置的 `y` 中的元素赋值给 `out`。
+
+示例：
+
+```python
+cond = kdt.alloc_spm((3, ))  # 分配一个 3 元素的一维布尔数据块
+# 假设 cond 的内容为 [True, False, True]
+x = kdt.alloc_spm((3, ))  # 分配一个 3 元素的一维数据块
+# 假设 x 的内容为 [10, 20, 30]
+y = kdt.alloc_spm((3, ))  # 分配一个 3 元素的一维数据块
+# 假设 y 的内容为 [1, 2, 3]
+out = kdt.alloc_spm((3, ))  # 分配一个 3 元素的一维数据块用于存储结果
+kdt.where(cond, x, y, out)  # 根据 cond 从 x 和 y 中选择元素填充到 out 中
+# 现在 out 的内容为 [10, 2, 30]
+```
+
 ### 数据传输指令
 
 数据传输指令包括两个：`kdt.load`（将数据从显存搬运至 SM 内部的 SPM），以及 `kdt.store`（将数据从 SPM 搬运至显存）。
 
+对于数据传输指令，其输入数据块和输出数据块的形状、数据类型必须完全相同。
+
 #### `kdt.load`
 
+```python
+kdt.load(src: Tile, dst: Tile)
+```
+
+将显存上的数据块 `src` 搬运到 SPM 上的数据块 `dst` 中。
+
 #### `kdt.store`
+
+```python
+kdt.store(src: Tile, dst: Tile)
+```
+
+将 SPM 上的数据块 `src` 搬运到显存上的数据块 `dst` 中。
 
 ### 控制流指令
 
@@ -229,6 +330,43 @@ kdt.exp(x: TileView, out: Tile)
 
 #### `kdt.print`
 
+
+## GPU 体系结构建模
+
+这一章中，我们将介绍一下我们所使用的 GPU（下文称为 KDT-GPU）体系结构模型。这个模型是一个高度简化的版本，主要目的是让你能够专注于算子设计，而不需要过多关注底层硬件细节。看完了这一章之后，你应该能够理解 KDT-DSL 代码在 KDT-GPU 上的执行过程、分析算子的性能瓶颈、并据此优化你的设计。
+
+KDT-GPU 包含两个关键组件：SM（可以理解为某种意义上的“计算核心”）和显存。其中，SM 负责发射各种指令，进行计算任务，而显存则负责存储数据。SM 和显存之间通过一个高带宽的总线连接，这个总线的带宽、以及显存的带宽均是无限的，但每次传输的延迟均为 $L_{mem}$ 个时钟周期，其中 $L_{mem}$ 是一个预定义的常数，在不同测试点中不同。这意味着，当 SM 发起一次内存访问请求后，需要等待 $L_{mem}$ 个时钟周期才能收到数据。
+
+每个 SM 内部包含四个单元：向量计算单元（VXM）、矩阵乘法计算单元（MXM）、片上存储（Scratchpad memory, SPM）以及指令发射调度单元（Issue & scheduling unit, ISU）。其中，MXM 能且仅能负责计算矩阵乘法指令 `kdt.matmul`，而 VXM 则负责其他所有计算指令（包括向量加法、标量乘法等）。MXM 和 VXM 的输入、输出均为 SPM，访存指令则是在 SPM 和显存之间来回搬运数据。整个 KDT-GPU 包含若干 SM，不同 SM 之间是完全独立的，互不干扰。每个 SM 都有自己的 MXM, VXM, SPM 和 ISU。
+
+每个 SM 内部拥有一指令发射调度单元（ISU），负责本 SM 的指令的发射与调度。每个 SM 的 ISU 内部都会维护一个 32 位的特殊寄存器 Program Counter (PC)，初始值为 0。在运行时，ISU 会反复进行以下工作：
+
+- 读取并解析当前 PC 指向的 KDT-DSL 指令。
+- 如果这条指令是计算指令（比如计算两个小块的矩阵乘法），则将这条指令发射到对应的计算单元（MXM 或 VXM），并让 PC 指向下一条指令。
+- 如果这条指令是控制流指令（比如跳转指令），则根据指令的语义修改 PC 的值，从而实现跳转等控制流操作。
+
+KDT-GPU 遵循着“顺序发射，乱序执行”的逻辑，也即，只要一条指令不依赖于之前的指令的数据，那么它就可以立刻发射，无需等待之前的指令执行完成；如果一条指令依赖于之前的某条指令，那么它需要等待被依赖的指令执行完成后才能发射，后面的指令也不能先于这条指令发射。
+
+MXM 和 VXM 都有自己的指令队列，在发射计算指令时，ISU 会将这条计算指令放入 MXM 或 VXM 的指令队列中。MXM 和 VXM 会按照“先进先出”的顺序，依次处理自己的指令队列中的每条指令。
+
+举个例子，对于以下代码（代码前的中括号代表行号）：
+
+```python
+[1] out1 = kdt.add(a, b)
+[2] out2 = kdt.matmul(a, b)
+[3] out3 = kdt.mul(out1, c)
+[4] out4 = kdt.sub(a, b)
+```
+
+那么，KDT-GPU 的执行顺序如下：
+
+- 初始时，PC 指向 [1]
+- 发射 [1]，向 VXM 中提交 `out = a+b` 计算任务，将 PC 更新至 [2]
+- 发现 [2] 不依赖 [1] 的数据，所以无需等待 [1] 完成，直接向 MXM 提交计算 `out2 = matmul(a, b)` 的计算任务，并将 PC 更新至 [3]
+- 发现 [3] 依赖于 [1] 的输出，因此等待 [1] 执行完成，然后向 VXM 提交 `out3 = out1 * c` 的计算任务，并将 PC 更新至 [4]
+- 发现 [4] 不依赖于之前的任何指令的输出，因此直接向 VXM 提交 `out4 = a - b` 的计算任务
+
+请注意，由于 KDT-GPU 是“顺序发射”的，因此哪怕 [4] 不依赖于 [1] 或 [2]，ISU 也不会在发射 [3] 之前就发射 [4]。
 
 ## KDT-GPU 指令单元吞吐
 
