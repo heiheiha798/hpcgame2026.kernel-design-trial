@@ -71,6 +71,16 @@ kdt.launch_kernel(my_kernel, task_args, input_tensors, output_tensors)
 
 ## KDT-DSL 介绍
 
+### 元信息获取指令
+
+#### `kdt.get_job_id`
+
+```python
+kdt.get_job_id() -> int
+```
+
+获取当前 Job 的 ID。Job ID 是一个从 0 开始的整数，范围为 `[0, num_jobs)`，其中 `num_jobs` 为启动的 Job 总数。
+
 ### 数据块创建指令
 
 #### `kdt.alloc_spm`
@@ -98,31 +108,30 @@ tile = kdt.alloc_spm((32, ), dtype='bool') # 分配一个包含 32 个布尔值�
 kdt.view_as(x: Tile, new_shape: tuple[int, ...]) -> Tile
 ```
 
-将数据块 `x` 中的数据重新解释为形状为 `new_shape` 的数据块。`new_shape` 中各维度的乘积必须等于 `x` 的元素总数。返回值为一个新的数据块。这个“新的数据块”不占用任何额外的 SPM 空间，只是对原数据块的一种新的视图（view）。
-
-如果 `x` 或 `new_shape` 是高维的，那么会先将二者按照行优先（row-major）的顺序展平为一维数组，然后再进行形状变换。比如，若 `x = [[1, 2], [3, 4]]`，那么 `kdt.view_as(x, (4, ))` 的结果为 `[1, 2, 3, 4]`。
+将数据块 `x` 中的数据重新解释为形状为 `new_shape` 的数据块。`new_shape` 相较于 `x` 的原本形状，必须满足：只能添加额外的大小为 1 的维度，或者删去原有的大小为 1 的元素。
 
 在编写具体 kernel 时，该操作经常被用来向一个 Tile 的形状中插入或删除维度为 1 的轴，从而方便后续的广播计算，作用类似 `torch.squeeze` 和 `torch.unsqueeze`。
+
+生成的 Tile 不占用任何额外的 SPM 空间，只是对原数据块的一种新的视图（view）。
 
 示例：
 
 ```python
-x = kdt.alloc_spm((2, 3))  # 分配一个 2x3 的数据块
-# 这里假设 x 的内容为 [[1, 2, 3], [4, 5, 6]]
-y = kdt.view_as(x, (3, 2))  # 将 x 重新解释为 3x2 的数据块
-# 现在 y 的内容为 [[1, 2], [3, 4], [5, 6]]
+x = kdt.alloc_spm((2, 3, 1))
+# 这里假设 x 的内容为 [[[1], [2], [3]], [[4], [5], [6]]]
+y = kdt.view_as(x, (1, 2, 3))
+# 现在 y 的内容为 [[[1, 2, 3], [4, 5, 6]]]
 ```
 
 #### `kdt.broadcast_to`
 
 ```python
-kdt.broadcast_to(x: Tile, new_shape: tuple[int, ...]) -> Tile
+kdt.broadcast_to(x: Tile, dim: int, new_size: int) -> Tile
 ```
 
-将数据块 `x` 广播（broadcast）为形状为 `new_shape` 的数据块。`new_shape` 的维度必须与 `x` 相同，且满足以下要求：
+将数据块 `x` 在维度 `dim` 上进行广播（broadcast）操作，该维度的原始大小需要为 1，广播后该维度大小为 `new_size`。
 
-- 如果 `x` 在某个维度上的大小为 1，那么 `new_shape` 在该维度上的大小可以是任意正整数。（也即，在该维度上进行广播）
-- 如果 `x` 在某个维度上的大小大于 1，那么 `new_shape` 在该维度上的大小必须与 `x` 相同。
+对大小不为 1 的维度进行 broadcast 是未定义行为，编译器可能不会报错，但其运行结果可能不正确。
 
 生成的 Tile 不占用任何额外的 SPM 空间，只是对原数据块的一种新的视图（view）。
 
@@ -131,7 +140,7 @@ kdt.broadcast_to(x: Tile, new_shape: tuple[int, ...]) -> Tile
 ```python
 x = kdt.alloc_spm((1, 3))  # 分配一个 1x3 的数据块
 # 这里假设 x 的内容为 [[1, 2, 3]]
-y = kdt.broadcast_to(x, (4, 3))  # 将 x 广播为 4x3 的数据块
+y = kdt.broadcast_to(x, 0, 4)  # 将 x 广播为 4x3 的数据块
 # 现在 y 的的内容为 [[1, 2, 3],
 #                  [1, 2, 3],
 #                  [1, 2, 3],
@@ -159,35 +168,6 @@ y = kdt.transpose(x, 0, 1)  # 交换第 0 和第 1 维度
 #                  [3, 6]]
 ```
 
-#### `kdt.reduce`
-
-```python
-kdt.reduce(x: Tile, axis: tuple[int, ...] | int, op: str, out: Tile)
-```
-
-对数据块 `x` 在指定的 `axis` 维度上进行归约（reduce）操作，归约操作由参数 `op` 指定，可以是以下几种：
-
-- `'sum'`：求和
-- `'max'`：求最大值
-- `'min'`：求最小值
-
-`out` 应为一个数据块，其形状为 `x` 的形状中去掉 `axis` 维度后的形状。
-
-示例：
-
-```python
-x = kdt.alloc_spm((2, 3))  # 分配一个 2x3 的数据块
-# 这里假设 x 的内容为 [[1, 2, 3], [4, 5, 6]]
-
-y = kdt.alloc_spm((3, ))  # 分配一个 3 元素的一维数据块用于存储结果
-kdt.reduce(x, axis=0, op='sum', out=y)  # 对 x 在第 0 维度上求和
-# 现在 y 的内容为 [5, 7, 9]
-
-z = kdt.alloc_spm((2, ))  # 分配一个 2 元素的一维数据块用于存储结果
-kdt.reduce(x, axis=1, op='max', out=z)  # 对 x 在第 1 维度上求最大值
-# 现在 z 的内容为 [3, 6]
-```
-
 #### `kdt.slice`
 
 ```python
@@ -195,6 +175,8 @@ kdt.slice(x: Tile, axis: int, start: int, end: int) -> Tile
 ```
 
 对数据块 `x` 在指定的 `axis` 维度上进行切片，返回从 `start`（包含）到 `end`（不包含）之间的子数据块。返回值为一个新的数据块，形状为切片后的形状。
+
+生成的 Tile 不占用任何额外的 SPM 空间，只是对原数据块的一种新的视图（view）。
 
 示例：
 
@@ -292,6 +274,35 @@ kdt.or(x: Tile, y: Tile, out: Tile)
 
 分别逐元素计算 $out = x \operatorname{and} y$ 和 $out = x \operatorname{or} y$。`x`，`y` 和 `out` 均必须为布尔类型的数据块。
 
+#### `kdt.reduce`
+
+```python
+kdt.reduce(x: Tile, axis: tuple[int, ...] | int, op: str, out: Tile)
+```
+
+对数据块 `x` 在指定的 `axis` 维度上进行归约（reduce）操作，归约操作由参数 `op` 指定，可以是以下几种：
+
+- `'sum'`：求和
+- `'max'`：求最大值
+- `'min'`：求最小值
+
+`out` 应为一个数据块，其形状为 `x` 的形状中去掉 `axis` 维度后的形状。
+
+示例：
+
+```python
+x = kdt.alloc_spm((2, 3))  # 分配一个 2x3 的数据块
+# 这里假设 x 的内容为 [[1, 2, 3], [4, 5, 6]]
+
+y = kdt.alloc_spm((3, ))  # 分配一个 3 元素的一维数据块用于存储结果
+kdt.reduce(x, axis=0, op='sum', out=y)  # 对 x 在第 0 维度上求和
+# 现在 y 的内容为 [5, 7, 9]
+
+z = kdt.alloc_spm((2, ))  # 分配一个 2 元素的一维数据块用于存储结果
+kdt.reduce(x, axis=1, op='max', out=z)  # 对 x 在第 1 维度上求最大值
+# 现在 z 的内容为 [3, 6]
+```
+
 ### 选择指令
 
 #### `kdt.where`
@@ -348,13 +359,13 @@ kdt.store(src: Tile, dst: Tile)
 
 将 SPM 上的数据块 `src` 搬运到显存上的数据块 `dst` 中。
 
-### 控制流指令
-
-#### `kdt.range`
-
 ### 调试指令
 
 #### `kdt.print`
+
+### 一些限制
+
+- 在 KDT-DSL 的本体中，你只能对 Python 的 `int` 类型、以及 `kdt.Tile` 类型的数据进行操作。此外，你还可以从字典（`dict`）中读取数据（比如 `task_args` 中的数据），但除此之外的操作均不允许（比如不能对字典进行写操作）。
 
 ## KDT-DSL 例子
 
@@ -364,23 +375,25 @@ kdt.store(src: Tile, dst: Tile)
 import kdt
 import torch
 
+BLOCK_SIZE = 1024   # 你可以在 kernel 外面定义常量，然后在 kernel 里面用
+
 def calculate_num_jobs(task_args: dict[str, int]) -> int:
     vec_size = task_args['vec_size']
-    assert vec_size % 1024 == 0, "vec_size 必须是 1024 的整数倍"
-    num_jobs = vec_size // 1024  # 每个 job 处理 1024 个元素，因此一共需要启动 vec_size / 1024 个 job
+    assert vec_size % BLOCK_SIZE == 0, "vec_size 必须是 BLOCK_SIZE 的整数倍"
+    num_jobs = vec_size // BLOCK_SIZE  # 每个 job 处理 BLOCK_SIZE 个元素，因此一共需要启动 vec_size / BLOCK_SIZE 个 job
     return num_jobs
 
 @kdt.kernel(num_jobs_calculator=calculate_num_jobs)
 def vector_add_kernel(task_args: dict[str, int], input_tensors: dict[str, Tile], output_tensors: dict[str, Tile]):
     vec_size = task_args['vec_size']
     job_id = kdt.get_job_id()  # 获取当前 job 的 ID
-    start_idx = job_id * 1024  # 计算当前 job 处理的起始索引
-    end_idx = start_idx + 1024  # 计算当前 job 处理的结束索引
+    start_idx = job_id * BLOCK_SIZE  # 计算当前 job 处理的起始索引
+    end_idx = start_idx + BLOCK_SIZE  # 计算当前 job 处理的结束索引
 
     # 分配 SPM 上的数据块
-    a_tile = kdt.alloc_spm((1024,), dtype='float32')
-    b_tile = kdt.alloc_spm((1024,), dtype='float32')
-    c_tile = kdt.alloc_spm((1024,), dtype='float32')
+    a_tile = kdt.alloc_spm((BLOCK_SIZE,), dtype='float32')
+    b_tile = kdt.alloc_spm((BLOCK_SIZE,), dtype='float32')
+    c_tile = kdt.alloc_spm((BLOCK_SIZE,), dtype='float32')
 
     # 加载输入数据到 SPM
     kdt.load(input_tensors['a'][start_idx:end_idx], a_tile)
