@@ -21,8 +21,8 @@ import kdt
 
 def _raise_outside_kernel(instr_name: str):
     """Raise error for KDT-DSL instruction called outside kernel."""
-    from kdt.utils import CompileError
-    raise CompileError(
+    from kdt.language.errors import SemanticError
+    raise SemanticError(
         f"kdt.{instr_name} can only be called inside a @kdt.kernel function"
     )
 

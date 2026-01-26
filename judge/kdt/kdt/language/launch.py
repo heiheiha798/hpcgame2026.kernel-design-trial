@@ -5,8 +5,9 @@ Kernel launch function.
 from typing import Dict, Any
 import torch
 
-from kdt.utils import CompileError
+from kdt.language.errors import CompilationError
 from kdt.language.frontend import CompiledKernel, IOTensorMeta
+from kdt.simulator import Simulator
 
 def launch_kernel(
     kernel_func: CompiledKernel,
@@ -25,7 +26,7 @@ def launch_kernel(
     """
     # Check that kernel_func is a CompiledKenrel
     if not isinstance(kernel_func, CompiledKernel):
-        raise CompileError(
+        raise CompilationError(
             "First argument must be a CompiledKernel"
         )
 
@@ -48,9 +49,5 @@ def launch_kernel(
         if name not in expected_io_tensors:
             raise ValueError(f"IO tensor '{name}' provided but not expected by kernel")
 
-    # TODO: Convert PyTorch tensors to appropriate TileStorage
-    # TODO: Execute kernel on KDT-TPU simulator
-    # TODO: Copy results back to output_tensors
-
-    # For now, just raise not implemented
-    raise NotImplementedError("KDT-TPU simulator not yet implemented")
+    # Execute kernel using NumPy simulator
+    Simulator.simulate(kernel_func, io_tensors)

@@ -14,7 +14,6 @@ from kdt.language.errors import CompilationError, SemanticError, ConstantRequire
 from kdt.language.symbol_table import SymbolTable, SymbolInfo, VarType
 from kdt.language.ast_visitor import ASTVisitor
 from kdt.ir.debug import print_ir
-from kdt.utils import CompileError
 
 def kernel(num_jobs_calculator: Callable):
     """
@@ -67,7 +66,7 @@ class CompiledKernel:
         print_ir(self.kernel_ir)
 
     def __call__(self, *args, **kwargs):
-        raise CompileError(
+        raise SemanticError(
             "KDT-DSL's CompiledKernel cannot be called directly. "
             "Use `kdt.launch_kernel()` to execute the kernel or `kdt.benchmark_kernel()` to benchmark it."
         )
@@ -96,7 +95,7 @@ class KernelFunction:
         return CompiledKernel(compiled_kernel, task_args, io_tensors_meta)
 
     def __call__(self, *args, **kwargs):
-        raise CompileError(
+        raise SemanticError(
             "KDT-DSL's KernelFunction functions cannot be called directly. "
             "Use .compile() to compile the kernel."
         )
