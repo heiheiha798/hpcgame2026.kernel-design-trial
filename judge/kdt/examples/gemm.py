@@ -1,0 +1,66 @@
+from typing import Dict, List
+
+import kdt
+import torch
+
+def calculate_num_jobs_matmul(task_args: dict[str, int]):
+    M, N, K = task_args['M'], task_args['N'], task_args['K']
+    BLOCK_M, BLOCK_N, BLOCK_K = 256, 256, 64
+    assert M % BLOCK_M == 0 and N % BLOCK_N == 0 and K % BLOCK_K == 0, "矩阵维度必须是块大小的整数倍"
+    return (M // BLOCK_M) * (N // BLOCK_N)
+    
+@kdt.kernel(num_jobs_calculator=calculate_num_jobs_matmul)
+def matmul_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
+    M = task_args['M']
+    N = task_args['N']
+    K = task_args['K']
+    BLOCK_M = 256
+    BLOCK_N = 256
+    BLOCK_K = 64
+
+    job_id = kdt.get_job_id()
+    block_row = job_id // (N // BLOCK_N)
+    block_col = job_id % (N // BLOCK_N)
+
+    row_start = block_row * BLOCK_M
+    col_start = block_col * BLOCK_N
+
+    A_tile = kdt.alloc_spm((BLOCK_M, BLOCK_K), dtype='float32')
+    B_tile = kdt.alloc_spm((BLOCK_K, BLOCK_N), dtype='float32')
+    C_tile = kdt.alloc_spm((BLOCK_M, BLOCK_N), dtype='float32', init_value=0)
+    C_temp_tile = kdt.alloc_spm((BLOCK_M, BLOCK_N), dtype='float32', init_value=0)
+
+    cur_A_global = io_tensors['A'][row_start: row_start+BLOCK_M, :]
+    cur_B_global = io_tensors['B'][:, col_start: col_start+BLOCK_N]
+    cur_C_global = io_tensors['C'][row_start: row_start+BLOCK_M, col_start: col_start+BLOCK_N]
+
+    for k in range(0, K//BLOCK_K):
+        kdt.load(cur_A_global[:, k*BLOCK_K: (k+1)*BLOCK_K], A_tile)
+        kdt.load(cur_B_global[k*BLOCK_K: (k+1)*BLOCK_K, :], B_tile)
+        kdt.matmul(A_tile, B_tile, C_temp_tile)
+        kdt.add(C_temp_tile, C_tile, out=C_tile)
+
+    kdt.store(C_tile, cur_C_global)
+
+def test_matmul():
+    M, N, K = 4096, 2048, 1536
+    # M, N, K = 256, 256, 128
+    A = (torch.randn((M, K), dtype=torch.float32) / 10).clamp(-1, 1)
+    B = (torch.randn((K, N), dtype=torch.float32) / 10).clamp(-1, 1)
+    C = torch.zeros((M, N), dtype=torch.float32)
+
+    task_args = {'M': M, 'N': N, 'K': K}
+    io_tensors = {'A': A, 'B': B, 'C': C}
+
+    compiled_kernel = matmul_kernel.compile(task_args, io_tensors)
+    compiled_kernel.print_ir()
+    kdt.launch_kernel(compiled_kernel, io_tensors)
+
+    C_ref = torch.matmul(A, B)
+    assert kdt.utils.check_is_allclose("matmul_output", C, C_ref, abs_tol=1e-5, rel_tol=1e-3)
+    print("Matrix multiplication test passed!")
+
+if __name__ == '__main__':
+    torch.random.manual_seed(0)
+    torch.set_float32_matmul_precision("highest")
+    test_matmul()
