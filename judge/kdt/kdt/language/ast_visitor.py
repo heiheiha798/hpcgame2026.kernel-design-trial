@@ -74,8 +74,7 @@ class ASTVisitor(ast.NodeVisitor):
         self.current_instructions: List[ir.Instruction] = []
         self.kernel_name: Optional[str] = None
         self.loop_depth = 0  # Flag to detect alloc_spm in loops
-        self.spm_tile_defs: Dict[str, ir.TileStorage] = {}
-        self.global_tile_defs: Dict[str, ir.TileStorage] = {}
+        self.spm_tile_storage_defs: List[ir.TileStorage] = []
 
     def visit(self, node: ast.AST) -> Any:
         """Visit a node, catching exceptions to add line number info."""
@@ -138,13 +137,6 @@ class ASTVisitor(ast.NodeVisitor):
                 storage=storage
             )
             self.symbol_table.define(var_name, info)
-            # Add to appropriate tile defs dictionary
-            if storage.space == ir.MemorySpace.SPM:
-                self.spm_tile_defs[var_name] = storage
-            elif storage.space == ir.MemorySpace.GLOBAL:
-                self.global_tile_defs[var_name] = storage
-            else:
-                raise CompilationError(f"Unknown memory space: {storage.space}")
         elif isinstance(value, ir.Expr):
             # Scalar assignment
             expr: ir.Expr = value
@@ -323,7 +315,7 @@ class ASTVisitor(ast.NodeVisitor):
         storage = ir.TileStorage(const_dims, dtype, ir.MemorySpace.SPM, args['name'])
         view = storage.get_view()
         self._add_instruction(ir.Fill(view, init_value))
-
+        self.spm_tile_storage_defs.append(storage)
         return view
 
     def _handle_get_job_id(self, node: ast.Call) -> ir.Expr:

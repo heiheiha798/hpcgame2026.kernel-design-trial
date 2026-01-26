@@ -715,13 +715,13 @@ class Kernel(IRNode):
     """
     def __init__(self,
                  name: str,
-                 global_tile_defs: Dict[str, TileStorage],
-                 spm_tile_defs: Dict[str, TileStorage],
+                 io_tile_storage_defs: List[TileStorage],
+                 spm_tile_storage_defs: List[TileStorage],
                  body: Block,
                  num_jobs: int):
         self.name = name
-        self.global_tile_defs = global_tile_defs
-        self.spm_tile_defs = spm_tile_defs
+        self.io_tile_storage_defs = io_tile_storage_defs
+        self.spm_tile_storage_defs = spm_tile_storage_defs
         self.body = body
         self.num_jobs = num_jobs
 

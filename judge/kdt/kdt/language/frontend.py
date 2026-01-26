@@ -153,17 +153,20 @@ class FrontendCompiler:
             var_type = VarType.DICT,
             data = task_args
         ))
+        io_tile_storage_defs = []
+        for name, meta in io_tensors_meta.items():
+            io_tile_storage_defs.append(TileStorage(
+                shape=list(meta.shape),
+                dtype=meta.dtype,
+                space=MemorySpace.GLOBAL,
+                name=name
+            ))
         symbol_table.define('io_tensors', SymbolInfo(
             name = 'io_tensors',
             var_type = VarType.DICT,
             data = {
-                name: TileStorage(
-                    shape=list(meta.shape),
-                    dtype=meta.dtype,
-                    space=MemorySpace.GLOBAL,
-                    name=name
-                ).get_view()
-                for name, meta in io_tensors_meta.items()
+                tile_storage.name: tile_storage.get_view()
+                for tile_storage in io_tile_storage_defs
             }
         ))
 
@@ -179,8 +182,8 @@ class FrontendCompiler:
         # Create Kernel IR object
         kernel_ir = Kernel(
             name=func.__name__,
-            global_tile_defs=visitor.global_tile_defs,
-            spm_tile_defs=visitor.spm_tile_defs,
+            io_tile_storage_defs=io_tile_storage_defs,
+            spm_tile_storage_defs=visitor.spm_tile_storage_defs,
             body=Block(visitor.current_instructions),
             num_jobs=num_jobs
         )
