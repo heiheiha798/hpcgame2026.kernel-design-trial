@@ -112,7 +112,7 @@ class ASTVisitor(ast.NodeVisitor):
         target = node.targets[0]
         if not isinstance(target, ast.Name):
             raise UnsupportedFeatureError(
-                "Only simple variable assig/home/intlsy/projects/202601-hpcgame2026-kernel-design-trial/judge/kdt/kdt/language/ast_visitor.pynments are supported",
+                "Only simple variable assignments are supported",
                 node
             )
 
