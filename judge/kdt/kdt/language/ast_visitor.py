@@ -137,7 +137,6 @@ class ASTVisitor(ast.NodeVisitor):
                 tile_view=tile_view,
                 storage=storage
             )
-            storage.name = var_name
             self.symbol_table.define(var_name, info)
             # Add to appropriate tile defs dictionary
             if storage.space == ir.MemorySpace.SPM:
@@ -298,6 +297,7 @@ class ASTVisitor(ast.NodeVisitor):
         args = self._parse_func_call_args(node, [
             FuncArg("shape"),
             FuncArg("dtype", InterpretOptions.STRING, "float32"),
+            FuncArg("name", InterpretOptions.STRING, ""),
             FuncArg("init_value", InterpretOptions.CONST, 0)
         ])
         dtype = ir.DataType(args['dtype'])
@@ -321,7 +321,7 @@ class ASTVisitor(ast.NodeVisitor):
                 )
             const_dims.append(const)
 
-        storage = ir.TileStorage(const_dims, dtype, ir.MemorySpace.SPM)
+        storage = ir.TileStorage(const_dims, dtype, ir.MemorySpace.SPM, args['name'])
         view = storage.get_view()
         self._add_instruction(ir.Fill(view, init_value))
 

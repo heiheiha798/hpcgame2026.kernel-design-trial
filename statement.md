@@ -89,10 +89,10 @@ kdt.get_job_id() -> int
 #### `kdt.alloc_spm`
 
 ```python
-kdt.alloc_spm(shape: tuple[int, ...], dtype: str = "float32", init_value = 0) -> Tile
+kdt.alloc_spm(shape: tuple[int, ...], dtype: str = "float32", name: str = "", init_value = 0) -> Tile
 ```
 
-在 SPM 中分配一个数据块，其形状为 `shape`。如果提供了 `init_value`，则将数据块中的所有元素初始化为 `init_value`。其占用的 SPM 空间大小为 `shape` 中各维度乘积再乘以每个元素的大小（每个 float32 占用 4 字节，每个 bool 占用 $1/8$ 字节）。返回值为一个数据块对象（Tile）。
+在 SPM 中分配一个数据块，数据块的标签为 `name`，其形状为 `shape`。如果提供了 `init_value`，则将数据块中的所有元素初始化为 `init_value`。其占用的 SPM 空间大小为 `shape` 中各维度乘积再乘以每个元素的大小（每个 float32 占用 4 字节，每个 bool 占用 $1/8$ 字节）。返回值为一个数据块对象（Tile）。
 
 `kdt.alloc_spm` 只能出现在一个 KDT-DSL kernel 的顶层，也即，不能出现在任何控制流语句（比如循环）内部。
 

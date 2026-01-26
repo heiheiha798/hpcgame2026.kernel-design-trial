@@ -220,8 +220,6 @@ class BinaryExpr(Expr):
         elif self.op == BinaryExprOp.MUL:
             return left_val * right_val
         elif self.op == BinaryExprOp.FLOOR_DIV:
-            if not isinstance(right_val, int):
-                raise IRException("BinaryExpr.FLOOR_DIV only supports integer operands. Check whether you've used // with float operands.")
             if right_val == 0:
                 raise IRException("Division by zero in BinaryExpr.FLOOR_DIV.")
             return left_val // right_val
@@ -230,8 +228,6 @@ class BinaryExpr(Expr):
                 raise IRException("Division by zero in BinaryExpr.DIV.")
             return left_val / right_val
         elif self.op == BinaryExprOp.MOD:
-            if not isinstance(left_val, int) or not isinstance(right_val, int):
-                raise IRException("BinaryExpr.MOD only supports integer operands. Check whether you've used % with float operands.")
             if right_val == 0:
                 raise IRException("Division by zero in BinaryExpr.MOD.")
             return left_val % right_val
@@ -321,12 +317,17 @@ class TileStorage(IRNode):
     The backend storage of a tile.
     Its shape must be static (int constants)
     """
-    def __init__(self, shape: List[int], dtype: DataType, space: MemorySpace, name: Optional[str] = None):
+    _counter = 0 # counter for anonymous storages
+    def __init__(self, shape: List[int], dtype: DataType, space: MemorySpace, name: str):
         self.shape = shape
         self.shape_as_Shape = Shape([ConstantExpr(ConstantExprDataType.INT,dim) for dim in shape]) # type: ignore
         self.dtype = dtype
         self.space = space
-        self.name = name  # Optional identifier
+        if name == "" :
+            __class__._counter += 1
+            self.name = f"_{__class__._counter}"
+        else:
+            self.name = name
 
     def get_view(self) -> 'Tile':
         """
@@ -442,7 +443,7 @@ class Tile(IRNode):
         return Tile(self.storage, new_shape, new_start_index, new_strides)
     
     def __repr__(self):
-        res = f"Tile(storage={self.storage.name}, shape={self.shape}"
+        res = f"Tile(storage={self.storage.name}, space={self.storage.space.name}, shape={self.shape}"
         if not self.is_trival_start_index:
             res += f", start_index={self.start_index}"
         if not self.is_trival_strides:
