@@ -469,7 +469,7 @@ class Tile(IRNode):
         res += ')'
         return res
     
-    def __getitem__(self, index: Union[int, slice]) -> 'Tile':  # type: ignore
+    def __getitem__(self, index: Union[int, slice, Tuple]) -> 'Tile':  # type: ignore
         """
         暂时定义一个空的 __getitem__ 操作，避免写 kernel 时 linter 报错
         """
@@ -567,9 +567,9 @@ class Reduce(Instruction):
     kdt.reduce(x, dim, op, out)
     Reduces tile x along given dim with operation op.
     """
-    def __init__(self, src: Tile, dim: Union[int, Tuple[int, ...]], op: str, out: Tile):
+    def __init__(self, src: Tile, dim: int, op: str, out: Tile):
         self.src = src
-        self.dim = dim if isinstance(dim, tuple) else (dim,)
+        self.dim = dim
         self.op = op  # 'sum', 'max', 'min'
         self.out = out
 
