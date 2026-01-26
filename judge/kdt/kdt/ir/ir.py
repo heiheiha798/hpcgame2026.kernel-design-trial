@@ -1,10 +1,12 @@
 import abc
 from enum import Enum
-from typing import List, Tuple, Union, Optional, Dict
+from typing import List, Tuple, Union, Optional, Dict, TYPE_CHECKING
 import copy
 
 from kdt.ir.errors import IRException
-from kdt.ir.ir_visitor import IRVisitor
+
+if TYPE_CHECKING:
+    from kdt.ir.ir_visitor import IRVisitor  # 导入第二个文件的类型
 
 class DataType(Enum):
     """Supported data types in KDT-DSL."""
@@ -16,13 +18,44 @@ class MemorySpace(Enum):
     GLOBAL = "global"  # Global memory (DRAM)
     SPM = "spm"        # Scratchpad memory in SM
 
+class ConstantExprDataType(Enum):
+    """Data types for constant expressions."""
+    INT = "int"
+    FLOAT = "float"
+    BOOL = "bool"
+
+    def is_matched_with_python_type(self, dtype) -> bool:
+        if dtype == int:
+            return self == ConstantExprDataType.INT
+        elif dtype == float:
+            return self == ConstantExprDataType.FLOAT
+        elif dtype == bool:
+            return self == ConstantExprDataType.BOOL
+        else:
+            return False
+
+ExprValueT = Union[int, float, bool]
+
+class UnaryExprOp(Enum):
+    """Unary expression operations."""
+    NEG = "-"
+    NOT = "!"
+
 class BinaryExprOp(Enum):
     """Binary expression operations."""
     ADD = "+"
     SUB = "-"
     MUL = "*"
-    DIV = "//"
+    DIV = "/"
+    FLOOR_DIV = "//"
     MOD = "%"
+    BITWISE_AND = "&"
+    BITWISE_OR = "|"
+    BITWISE_XOR = "^"
+    LOGICAL_AND = "&&"
+    LOGICAL_OR = "||"
+    LSHIFT = "<<"
+    RSHIFT = ">>"
 
 class UnaryOp(Enum):
     """Unary operations."""
@@ -77,7 +110,7 @@ class IRNode(abc.ABC):
 class Expr(IRNode):
     """Base class for scalar expressions."""
     @abc.abstractmethod
-    def as_constant(self) -> Optional[int]:
+    def as_constant(self) -> Optional[ExprValueT]:
         """
         Try to evaluate the expression as a constant integer.
         If not possible, return None.
@@ -102,13 +135,17 @@ class Expr(IRNode):
 
 class ConstantExpr(Expr):
     """Constant scalar value."""
-    def __init__(self, value: int):
+    def __init__(self, dtype: ConstantExprDataType, value: ExprValueT):
+        self.dtype = dtype
         self.value = value
 
     def __repr__(self):
-        return f"Constant({self.value})"
+        return f"ConstantExpr({self.dtype}, {self.value})"
     
-    def as_constant(self) -> int:
+    def __str__(self) -> str:
+        return str(self.value)
+    
+    def as_constant(self) -> ExprValueT:
         return self.value
 
     def accept(self, visitor: 'IRVisitor'):
@@ -127,6 +164,35 @@ class GetJobIdExpr(Expr):
         return visitor.visit_GetJobIdExpr(self)
 
 
+class UnaryExpr(Expr):
+    """Unary operation on an expression."""
+    def __init__(self, op: UnaryExprOp, operand: Expr):
+        if op not in UnaryExprOp:
+            raise IRException(f"Unsupported operation: {op}")
+        self.op = op
+        self.operand = operand
+
+    def __repr__(self):
+        return f"UnaryExpr({self.op}, {self.operand})"
+    
+    def __str__(self) -> str:
+        return f"({self.op.value}{self.operand})"
+    
+    def as_constant(self) -> Optional[ExprValueT]:
+        operand_val = self.operand.as_constant()
+        if operand_val is None:
+            return None
+        if self.op == UnaryExprOp.NEG:
+            return -operand_val
+        elif self.op == UnaryExprOp.NOT:
+            return not operand_val
+        else:
+            raise IRException(f"Unsupported operation: {self.op}")
+
+    def accept(self, visitor: 'IRVisitor'):
+        return visitor.visit_UnaryExpr(self)
+    
+
 class BinaryExpr(Expr):
     """Binary operation on two expressions."""
     def __init__(self, op: BinaryExprOp, left: Expr, right: Expr):
@@ -139,7 +205,10 @@ class BinaryExpr(Expr):
     def __repr__(self):
         return f"BinaryExpr({self.left}, {self.op}, {self.right})"
     
-    def as_constant(self) -> Optional[int]:
+    def __str__(self) -> str:
+        return f"({self.left} {self.op.value} {self.right})"
+    
+    def as_constant(self) -> Optional[ExprValueT]:
         left_val = self.left.as_constant()
         right_val = self.right.as_constant()
         if left_val is None or right_val is None:
@@ -150,10 +219,46 @@ class BinaryExpr(Expr):
             return left_val - right_val
         elif self.op == BinaryExprOp.MUL:
             return left_val * right_val
-        elif self.op == BinaryExprOp.DIV:
+        elif self.op == BinaryExprOp.FLOOR_DIV:
+            if not isinstance(right_val, int):
+                raise IRException("BinaryExpr.FLOOR_DIV only supports integer operands. Check whether you've used // with float operands.")
+            if right_val == 0:
+                raise IRException("Division by zero in BinaryExpr.FLOOR_DIV.")
             return left_val // right_val
+        elif self.op == BinaryExprOp.DIV:
+            if right_val == 0:
+                raise IRException("Division by zero in BinaryExpr.DIV.")
+            return left_val / right_val
         elif self.op == BinaryExprOp.MOD:
+            if not isinstance(left_val, int) or not isinstance(right_val, int):
+                raise IRException("BinaryExpr.MOD only supports integer operands. Check whether you've used % with float operands.")
+            if right_val == 0:
+                raise IRException("Division by zero in BinaryExpr.MOD.")
             return left_val % right_val
+        elif self.op == BinaryExprOp.BITWISE_AND:
+            if isinstance(left_val, float) or isinstance(right_val, float):
+                raise IRException("BinaryExpr.AND only supports boolean or integer operands.")
+            return left_val & right_val
+        elif self.op == BinaryExprOp.BITWISE_OR:
+            if isinstance(left_val, float) or isinstance(right_val, float):
+                raise IRException("BinaryExpr.OR only supports boolean or integer operands.")
+            return left_val | right_val
+        elif self.op == BinaryExprOp.BITWISE_XOR:
+            if isinstance(left_val, float) or isinstance(right_val, float):
+                raise IRException("BinaryExpr.XOR only supports boolean or integer operands.")
+            return left_val ^ right_val
+        elif self.op == BinaryExprOp.LOGICAL_AND:
+            return left_val and right_val
+        elif self.op == BinaryExprOp.LOGICAL_OR:
+            return left_val or right_val
+        elif self.op == BinaryExprOp.LSHIFT:
+            if isinstance(left_val, float) or isinstance(right_val, float):
+                raise IRException("BinaryExpr.LSHIFT only supports integer operands.")
+            return left_val << right_val
+        elif self.op == BinaryExprOp.RSHIFT:
+            if isinstance(left_val, float) or isinstance(right_val, float):
+                raise IRException("BinaryExpr.RSHIFT only supports integer operands.")
+            return left_val >> right_val
         else:
             raise IRException(f"Unsupported operation: {self.op}")
 
@@ -169,11 +274,19 @@ class Shape:
     def __init__(self, dims: Union[Tuple[Expr, ...], List[Expr]]):
         if isinstance(dims, Tuple):
             dims = list(dims)
+        assert len(dims) >= 1
         self.dims = dims
 
     def __repr__(self):
         return f"Shape{self.dims}"
-
+    
+    def __str__(self):
+        res = ""
+        for item in self.dims:
+            res += str(item)
+            res += ', '
+        return f"Shape[{res[:-2]}]"
+    
     def __eq__(self, other):
         return isinstance(other, Shape) and self.dims == other.dims
 
@@ -189,7 +302,7 @@ class Shape:
     @property
     def size(self) -> Expr:
         """Total number of elements."""
-        product = ConstantExpr(1)
+        product = ConstantExpr(ConstantExprDataType.INT, 1)
         for d in self.dims:
             product = BinaryExpr(BinaryExprOp.MUL, product, d)
         return product
@@ -206,20 +319,20 @@ class Shape:
 class TileStorage(IRNode):
     """
     The backend storage of a tile.
-    Its shape must be static
+    Its shape must be static (int constants)
     """
     def __init__(self, shape: List[int], dtype: DataType, space: MemorySpace, name: Optional[str] = None):
-        shape_exprs = [ConstantExpr(dim) for dim in shape]
-        self.shape = Shape(shape_exprs) # type: ignore
+        self.shape = shape
+        self.shape_as_Shape = Shape([ConstantExpr(ConstantExprDataType.INT,dim) for dim in shape]) # type: ignore
         self.dtype = dtype
         self.space = space
         self.name = name  # Optional identifier
 
-    def get_view(self) -> 'TileView':
+    def get_view(self) -> 'Tile':
         """
         Get a full view of this tile storage.
         """
-        return TileView(self, self.shape)
+        return Tile(self, self.shape_as_Shape)
     
     def __repr__(self):
         return f"TileStorage(name={self.name}, shape={self.shape}, dtype={self.dtype}, space={self.space})"
@@ -227,19 +340,21 @@ class TileStorage(IRNode):
     def accept(self, visitor: 'IRVisitor'):
         return visitor.visit_TileStorage(self)
 
-class TileView:
+class Tile(IRNode):
     """
     A view into a tile storage, possibly with slicing or broadcasting
 
-    Each TileView has a backend TileStorage (which is the actual data located on DRAM/SPM), possibly with non-trival start indices and strides to represent a sub-tile, broadcasting, etc.
+    Each Tile has a backend TileStorage (which is the actual data located on DRAM/SPM), possibly with non-trival start indices and strides to represent a sub-tile, broadcasting, etc.
     """
     def __init__(self,
                  storage: TileStorage,
                  shape: Shape,
-                 start_indices: Optional[List[Expr]] = None,
+                 start_index: Optional[Expr] = None,
                  strides: Optional[List[int]] = None):
-        if start_indices is None:
-            start_indices = [ConstantExpr(0) for _ in range(shape.ndim)]
+        self.is_trival_start_index = start_index is None  # For `__repr__()`
+        self.is_trival_strides = strides is None
+        if start_index is None:
+            start_index = ConstantExpr(ConstantExprDataType.INT, 0)
         if strides is None:
             # Construct default strides (contiguous layout), but only possible when all shape dims are Constant.
             static_shape = []
@@ -247,6 +362,8 @@ class TileView:
                 cur_dim = shape[i].as_constant()
                 if cur_dim is None:
                     raise IRException("Strides must be provided if shape dimensions are not all Constant.")
+                if not isinstance(cur_dim, int):
+                    raise IRException("Shape must be integers")
                 static_shape.append(cur_dim)
             temp_strides: List[int] = []
             cur_stride = 1
@@ -256,30 +373,48 @@ class TileView:
             strides = list(reversed(temp_strides))
         self.storage = storage
         self.shape = shape
-        self.start_indices = start_indices
+        self.start_index = start_index
         self.strides = strides
 
-    def get_slice(self, axis: int, start: Expr, end: Expr):
+    def get_squeezed(self, dim: int):
         """
-        Get a sliced view along the given axis from start to end.
+        Get a squeezed view by removing the given dim (which must be of size 1).
         """
         new_shape = copy.deepcopy(self.shape)
-        new_shape[axis] = BinaryExpr(BinaryExprOp.SUB, end, start)
-        new_start_indices = copy.deepcopy(self.start_indices)
-        new_start_indices[axis] = BinaryExpr(BinaryExprOp.ADD, self.start_indices[axis], start)
-        return TileView(self.storage, new_shape, new_start_indices, self.strides)
+        del new_shape.dims[dim]
+        new_strides = copy.deepcopy(self.strides)
+        del new_strides[dim]
+        return Tile(self.storage, new_shape, self.start_index, new_strides)
     
-    def get_transposed(self, axis0: int, axis1: int):
+    def get_unsqueezed(self, dim: int):
+        """
+        Get an unsqueezed view by adding a size-1 dim at the given position.
+        """
+        new_shape = copy.deepcopy(self.shape)
+        new_shape.dims.insert(dim, ConstantExpr(ConstantExprDataType.INT, 1))
+        new_strides = copy.deepcopy(self.strides)
+        new_strides.insert(dim, 0)  # Size-1 dimension has stride 0
+        return Tile(self.storage, new_shape, self.start_index, new_strides)
+    
+    def get_sliced(self, dim: int, start: Expr, end: Expr):
+        """
+        Get a sliced view along the given dim from start to end.
+        """
+        new_shape = copy.deepcopy(self.shape)
+        new_shape[dim] = BinaryExpr(BinaryExprOp.SUB, end, start)
+        start_index_offset = BinaryExpr(BinaryExprOp.MUL, start, ConstantExpr(ConstantExprDataType.INT, self.strides[dim]))
+        new_start_index = BinaryExpr(BinaryExprOp.ADD, self.start_index, start_index_offset)
+        return Tile(self.storage, new_shape, new_start_index, self.strides)
+    
+    def get_transposed(self, dim0: int, dim1: int):
         """
         Get a transposed view by swapping axis0 and axis1.
         """
         new_shape = copy.deepcopy(self.shape)
-        new_shape.dims[axis0], new_shape.dims[axis1] = new_shape.dims[axis1], new_shape.dims[axis0]
-        new_start_indices = copy.deepcopy(self.start_indices)
-        new_start_indices[axis0], new_start_indices[axis1] = new_start_indices[axis1], new_start_indices[axis0]
+        new_shape.dims[dim0], new_shape.dims[dim1] = new_shape.dims[dim1], new_shape.dims[dim0]
         new_strides = copy.deepcopy(self.strides)
-        new_strides[axis0], new_strides[axis1] = new_strides[axis1], new_strides[axis0]
-        return TileView(self.storage, new_shape, new_start_indices, new_strides)
+        new_strides[dim0], new_strides[dim1] = new_strides[dim1], new_strides[dim0]
+        return Tile(self.storage, new_shape, self.start_index, new_strides)
     
     def get_broadcasted(self, dim: int, new_size: Expr):
         """
@@ -292,13 +427,37 @@ class TileView:
         new_shape[dim] = new_size
         new_strides = copy.deepcopy(self.strides)
         new_strides[dim] = 0  # Broadcasting dimension has stride 0
-        return TileView(self.storage, new_shape, self.start_indices, new_strides)
+        return Tile(self.storage, new_shape, self.start_index, new_strides)
 
-    def __repr__(self):
-        return f"TileView(storage={self.storage.name}, shape={self.shape})"
+    def get_indexed(self, dim: int, index: Expr):
+        """
+        Get an indexed view by fixing the given dim to index.
+        """
+        new_shape = copy.deepcopy(self.shape)
+        del new_shape.dims[dim]
+        index_offset = BinaryExpr(BinaryExprOp.MUL, index, ConstantExpr(ConstantExprDataType.INT, self.strides[dim]))
+        new_start_index = BinaryExpr(BinaryExprOp.ADD, self.start_index, index_offset)
+        new_strides = copy.deepcopy(self.strides)
+        del new_strides[dim]
+        return Tile(self.storage, new_shape, new_start_index, new_strides)
     
+    def __repr__(self):
+        res = f"Tile(storage={self.storage.name}, shape={self.shape}"
+        if not self.is_trival_start_index:
+            res += f", start_index={self.start_index}"
+        if not self.is_trival_strides:
+            res += f", strides={self.strides}"
+        res += ')'
+        return res
+    
+    def __getitem__(self, index: Union[int, slice]) -> 'Tile':  # type: ignore
+        """
+        暂时定义一个空的 __getitem__ 操作，避免写 kernel 时 linter 报错
+        """
+        pass
+
     def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_TileView(self)
+        return visitor.visit_Tile(self)
     
 # ----------------------------------------------------------------------
 # Instructions
@@ -311,43 +470,42 @@ class Instruction(IRNode):
 
 class Unary(Instruction):
     """Base for unary elementwise operations."""
-    def __init__(self, op: UnaryOp, src: TileView, out: TileView, **params):
+    def __init__(self, op: UnaryOp, x: Tile, out: Tile, y: Expr):
         self.op = op
-        self.src = src
+        self.x = x
         self.out = out
-        self.params = params
+        self.y = y  # y is `base` for `exp` and `log`, and is `y` for `pow`
 
     def __repr__(self):
-        params_str = ", ".join(f"{k}={v}" for k, v in self.params.items())
-        return f"{self.op}(src={self.src}, out={self.out}{', ' + params_str if params_str else ''})"
+        return f"{self.op}(x={self.x}, out={self.out}, y={self.y})"
 
     def accept(self, visitor: 'IRVisitor'):
         return visitor.visit_Unary(self)
 
 class Binary(Instruction):
     """Base for binary elementwise operations."""
-    def __init__(self, op: BinaryOp, src1: TileView, src2: TileView, out: TileView):
+    def __init__(self, op: BinaryOp, a: Tile, b: Tile, out: Tile):
         self.op = op
-        self.src1 = src1
-        self.src2 = src2
+        self.a = a
+        self.b = b
         self.out = out
 
     def __repr__(self):
-        return f"{self.op}(src1={self.src1}, src2={self.src2}, out={self.out})"
+        return f"{self.op}(a={self.a}, b={self.b}, out={self.out})"
     
     def accept(self, visitor: 'IRVisitor'):
         return visitor.visit_Binary(self)
 
 class Compare(Instruction):
     """Base for comparison operations."""
-    def __init__(self, op: BinaryOp, src1: TileView, src2: TileView, out: TileView):
+    def __init__(self, op: CompareOp, a: Tile, b: Tile, out: Tile):
         self.op = op
-        self.src1 = src1
-        self.src2 = src2
+        self.a = a
+        self.b = b
         self.out = out
 
     def __repr__(self):
-        return f"{self.op}(src1={self.src1}, src2={self.src2}, out={self.out})"
+        return f"{self.op}(a={self.a}, b={self.b}, out={self.out})"
     
     def accept(self, visitor: 'IRVisitor'):
         return visitor.visit_Compare(self)
@@ -357,7 +515,7 @@ class MatMul(Instruction):
     kdt.matmul(a, b, out)
     Matrix multiplication.
     """
-    def __init__(self, a: TileView, b: TileView, out: TileView):
+    def __init__(self, a: Tile, b: Tile, out: Tile):
         self.a = a
         self.b = b
         self.out = out
@@ -373,7 +531,7 @@ class FMA(Instruction):
     kdt.fma(a, b, c, out)
     Fused multiply-add: out = a * b + c
     """
-    def __init__(self, a: TileView, b: TileView, c: TileView, out: TileView):
+    def __init__(self, a: Tile, b: Tile, c: Tile, out: Tile):
         self.a = a
         self.b = b
         self.c = c
@@ -387,17 +545,17 @@ class FMA(Instruction):
 
 class Reduce(Instruction):
     """
-    kdt.reduce(x, axis, op, out)
-    Reduces tile x along given axis with operation op.
+    kdt.reduce(x, dim, op, out)
+    Reduces tile x along given dim with operation op.
     """
-    def __init__(self, src: TileView, axis: Union[int, Tuple[int, ...]], op: str, out: TileView):
+    def __init__(self, src: Tile, dim: Union[int, Tuple[int, ...]], op: str, out: Tile):
         self.src = src
-        self.axis = axis if isinstance(axis, tuple) else (axis,)
+        self.dim = dim if isinstance(dim, tuple) else (dim,)
         self.op = op  # 'sum', 'max', 'min'
         self.out = out
 
     def __repr__(self):
-        return f"Reduce(src={self.src}, axis={self.axis}, op={self.op}, out={self.out})"
+        return f"Reduce(src={self.src}, dim={self.dim}, op={self.op}, out={self.out})"
     
     def accept(self, visitor: 'IRVisitor'):
         return visitor.visit_Reduce(self)
@@ -411,14 +569,14 @@ class Where(Instruction):
     kdt.where(cond, x, y, out)
     Selects elements from x or y based on condition cond.
     """
-    def __init__(self, cond: TileView, x: TileView, y: TileView, out: TileView):
+    def __init__(self, cond: Tile, a: Tile, b: Tile, out: Tile):
         self.cond = cond
-        self.x = x
-        self.y = y
+        self.a = a
+        self.b = b
         self.out = out
 
     def __repr__(self):
-        return f"Where(cond={self.cond}, x={self.x}, y={self.y}, out={self.out})"
+        return f"Where(cond={self.cond}, x={self.a}, y={self.b}, out={self.out})"
     
     def accept(self, visitor: 'IRVisitor'):
         return visitor.visit_Where(self)
@@ -429,7 +587,7 @@ class Fill(Instruction):
     kdt.fill(x, value)
     Fills tile x with scalar value.
     """
-    def __init__(self, out: TileView, value: Union[float, bool]):
+    def __init__(self, out: Tile, value: Union[float, bool]):
         self.out = out
         self.value = value
 
@@ -449,7 +607,7 @@ class Load(Instruction):
     kdt.load(src, dst)
     Loads from global memory to SPM.
     """
-    def __init__(self, src: TileView, dst: TileView):
+    def __init__(self, src: Tile, dst: Tile):
         # src should be in global memory, dst in SPM
         self.src = src
         self.dst = dst
@@ -466,7 +624,7 @@ class Store(Instruction):
     kdt.store(src, dst)
     Stores from SPM to global memory.
     """
-    def __init__(self, src: TileView, dst: TileView):
+    def __init__(self, src: Tile, dst: Tile):
         # src should be in SPM, dst in global memory
         self.src = src
         self.dst = dst
@@ -486,16 +644,16 @@ class Print(Instruction):
     kdt.print(...)
     Debug print instruction.
     """
-    def __init__(self, tile: TileView, message: str = ""):
+    def __init__(self, tile: Tile, msg: str, print_only_if_job0: bool):
         self.tile = tile
-        self.message = message
+        self.msg = msg
+        self.print_only_if_job0 = print_only_if_job0
 
     def __repr__(self):
-        return f"Print(tile={self.tile}, message={self.message})"
+        return f"Print(tile={self.tile}, msg={self.msg}, print_only_if_job0={self.print_only_if_job0})"
     
     def accept(self, visitor: 'IRVisitor'):
         return visitor.visit_Print(self)
-
 
 # ----------------------------------------------------------------------
 # Program structure
@@ -515,7 +673,7 @@ class Block(IRNode):
         return visitor.visit_Block(self)
 
 
-class ForLoop(IRNode):
+class ForLoop(Instruction):
     """
     Represents a for-loop in the IR.
     """

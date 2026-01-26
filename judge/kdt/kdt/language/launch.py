@@ -1,0 +1,53 @@
+"""
+Kernel launch function.
+"""
+
+from typing import Dict, Any
+import torch
+
+from kdt.utils import CompileError
+from kdt.language.frontend import CompiledKernel, IOTensorMeta
+
+def launch_kernel(
+    kernel_func: CompiledKernel,
+    io_tensors: Dict[str, torch.Tensor]
+) -> None:
+    """
+    Launch a KDT-DSL kernel.
+
+    Args:
+        kernel_func: Kernel function decorated with @kdt.kernel and compiled via `.compile()`
+        task_args: Dictionary of task arguments
+        io_tensors: Dictionary mapping tensor names to PyTorch tensors
+
+    Returns:
+        None (results are written to output_tensors)
+    """
+    # Check that kernel_func is a CompiledKenrel
+    if not isinstance(kernel_func, CompiledKernel):
+        raise CompileError(
+            "First argument must be a CompiledKernel"
+        )
+
+    # Validate input/output tensors match kernel expectations
+    expected_io_tensors = kernel_func.io_tensors_meta
+    for name, meta in expected_io_tensors.items():
+        if name not in io_tensors:
+            raise ValueError(f"IO tensor '{name}' expected by kernel but not provided")
+        tensor = io_tensors[name]
+        cur_tensor_meta = IOTensorMeta.from_tensor(tensor)
+        if cur_tensor_meta.shape != meta.shape or cur_tensor_meta.dtype != meta.dtype:
+            raise ValueError(
+                f"IO tensor '{name}' has shape {cur_tensor_meta.shape} and dtype {cur_tensor_meta.dtype}, "
+                f"but kernel expects shape {meta.shape} and dtype {meta.dtype}"
+            )
+    for name in io_tensors.keys():
+        if name not in expected_io_tensors:
+            raise ValueError(f"IO tensor '{name}' provided but not expected by kernel")
+
+    # TODO: Convert PyTorch tensors to appropriate TileStorage
+    # TODO: Execute kernel on KDT-TPU simulator
+    # TODO: Copy results back to output_tensors
+
+    # For now, just raise not implemented
+    raise NotImplementedError("KDT-TPU simulator not yet implemented")

@@ -30,26 +30,29 @@ KDT-TPU 大体上分为两个组件：SM（Streaming Multiprocessor，流式多�
 因此，从最外层来看，KDT-DSL 包含两个部分：对于 Job 内部计算细节的描述，以及应该启动多少个 Job。其接口如下：
 
 ```python
-def calculate_num_jobs(task_args: dict[str, ...]) -> int:
+import kdt
+
+def calculate_num_jobs(task_args: dict[str, int]) -> int:
     # 计算应该启动多少个 job 并返回
-    # num_jobs = ...
+    num_jobs = task_args['N'] / 1024
     return num_jobs
 
 @kdt.kernel(num_jobs_calculator=calculate_num_jobs)
-def my_kernel(task_args: dict[str, ...], input_tensors: dict[str, Tile], output_tensors: dict[str, Tile]):
+def my_kernel(task_args: dict[str, int], io_tensors: dict[str, kdt.Tile]):
     # 这里是 job 内部的计算逻辑
     ...
 ```
 
 其中，`task_args` 包含与问题规模（比如矩阵乘法任务中的矩阵大小），其格式视具体任务而定，详见后文“测试点与评分标准”一章。
 
-你可以使用以下语法来启动一个 KDT-DSL Kernel：
+你可以使用以下语法来编译并启动一个 KDT-DSL Kernel：
 
 ```python
-kdt.launch_kernel(my_kernel, task_args, input_tensors, output_tensors)
+my_kernel_compiled = my_kernel.compile(task_args, io_tensors)
+kdt.launch_kernel(my_kernel_compiled, io_tensors)
 ```
 
-其中，`input_tensors` 和 `output_tensors` 分别为输入和输出张量的字典，其 key 为张量名称，value 为对应的 PyTorch 张量对象（`torch.Tensor`）。这些张量均需要位于 CPU 上。
+其中，`io_tensors` 为存储了输入和输出张量的字典，其 key 为张量名称，value 在调用时为对应的 PyTorch 张量对象（`torch.Tensor`），在 Kernel 执行时为 `kdt.Tile`。这些张量均需要位于 CPU 上。
 
 在 Job 的计算逻辑内部，你可以调用各种 KDT-DSL 指令来描述计算和数据传输。KDT-DSL 是一种面向数据块（Tile）的编程语言，在 KDT-DSL 中，所有的数据均以“数据块”（Tile）的形式进行处理。每个数据块都是一个张量（Tensor，可以理解为“多维数组”），包含若干个元素。数据块的形状（shape）与数据类型（dtype）均可以自定义。
 
@@ -86,7 +89,7 @@ kdt.get_job_id() -> int
 #### `kdt.alloc_spm`
 
 ```python
-kdt.alloc_spm(shape: tuple[int, ...], init_value = 0, dtype: str = "float32") -> Tile
+kdt.alloc_spm(shape: tuple[int, ...], dtype: str = "float32", init_value = 0) -> Tile
 ```
 
 在 SPM 中分配一个数据块，其形状为 `shape`。如果提供了 `init_value`，则将数据块中的所有元素初始化为 `init_value`。其占用的 SPM 空间大小为 `shape` 中各维度乘积再乘以每个元素的大小（每个 float32 占用 4 字节，每个 bool 占用 $1/8$ 字节）。返回值为一个数据块对象（Tile）。
@@ -100,17 +103,27 @@ tile = kdt.alloc_spm((16, 16), dtype='float32', init_value=1.0) # 分配一个 1
 tile = kdt.alloc_spm((32, ), dtype='bool') # 分配一个包含 32 个布尔值的一维数据块。该数据块占用 32*(1/8) = 4 字节的 SPM 空间。
 ```
 
-### 形状变换指令
-
-#### `kdt.view_as`
+<!-- #### `kdt.get_global_tile`
 
 ```python
-kdt.view_as(x: Tile, new_shape: tuple[int, ...]) -> Tile
+kdt.get_global_tile(name: str) -> Tile
 ```
 
-将数据块 `x` 中的数据重新解释为形状为 `new_shape` 的数据块。`new_shape` 相较于 `x` 的原本形状，必须满足：只能添加额外的大小为 1 的维度，或者删去原有的大小为 1 的元素。
+获取显存上名为 `name` 的数据块。返回值为一个数据块对象（Tile）。该数据块的形状和数据类型由输入输出张量决定。
 
-在编写具体 kernel 时，该操作经常被用来向一个 Tile 的形状中插入或删除维度为 1 的轴，从而方便后续的广播计算，作用类似 `torch.squeeze` 和 `torch.unsqueeze`。
+`name` 需要是 `input_tensors` 或 `output_tensors` 中存在的张量名称。 -->
+
+### 形状变换指令
+
+#### `kdt.squeeze`
+
+```python
+kdt.squeeze(x: Tile, dim: int) -> Tile
+```
+
+删除数据块 `x` 在维度 `dim` 上的大小为 1 的轴。返回值为一个新的数据块，形状为删除后的形状。
+
+你需要保证 `x` 在 `dim` 维度上的大小确实为 1，否则行为未定义，编译器可能不会报错，但其运行结果可能不正确。
 
 生成的 Tile 不占用任何额外的 SPM 空间，只是对原数据块的一种新的视图（view）。
 
@@ -119,8 +132,27 @@ kdt.view_as(x: Tile, new_shape: tuple[int, ...]) -> Tile
 ```python
 x = kdt.alloc_spm((2, 3, 1))
 # 这里假设 x 的内容为 [[[1], [2], [3]], [[4], [5], [6]]]
-y = kdt.view_as(x, (1, 2, 3))
-# 现在 y 的内容为 [[[1, 2, 3], [4, 5, 6]]]
+y = kdt.squeeze(x, dim=2)
+# y 的内容为 [[1, 2, 3], [4, 5, 6]]
+```
+
+#### `kdt.unsqueeze`
+
+```python
+kdt.unsqueeze(x: Tile, dim: int) -> Tile
+```
+
+在数据块 `x` 的维度 `dim` 上插入一个大小为 1 的轴。返回值为一个新的数据块，形状为插入后的形状。
+
+生成的 Tile 不占用任何额外的 SPM 空间，只是对原数据块的一种新的视图（view）。
+
+示例：
+
+```python
+x = kdt.alloc_spm((2, 3))
+# 这里假设 x 的内容为 [[1, 2, 3], [4, 5, 6]]
+y = kdt.unsqueeze(x, dim=2)
+# y 的内容为 [[[1], [2], [3]], [[4], [5], [6]]]
 ```
 
 #### `kdt.broadcast_to`
@@ -150,10 +182,10 @@ y = kdt.broadcast_to(x, 0, 4)  # 将 x 广播为 4x3 的数据块
 #### `kdt.transpose`
 
 ```python
-kdt.transpose(x: Tile, axis0: int, axis1: int) -> Tile
+kdt.transpose(x: Tile, dim0: int, dim1: int) -> Tile
 ```
 
-交换数据块 `x` 在 `axis0` 和 `axis1` 维度上的数据。返回值为一个新的数据块，形状为交换后的形状。
+交换数据块 `x` 在 `dim0` 和 `dim1` 维度上的数据。返回值为一个新的数据块，形状为交换后的形状。
 
 生成的 Tile 不占用任何额外的 SPM 空间，只是对原数据块的一种新的视图（view）。
 
@@ -171,10 +203,10 @@ y = kdt.transpose(x, 0, 1)  # 交换第 0 和第 1 维度
 #### `kdt.slice`
 
 ```python
-kdt.slice(x: Tile, axis: int, start: int, end: int) -> Tile
+kdt.slice(x: Tile, dim: int, start: int, end: int) -> Tile
 ```
 
-对数据块 `x` 在指定的 `axis` 维度上进行切片，返回从 `start`（包含）到 `end`（不包含）之间的子数据块。返回值为一个新的数据块，形状为切片后的形状。
+对数据块 `x` 在指定的 `dim` 维度上进行切片，返回从 `start`（包含）到 `end`（不包含）之间的子数据块。返回值为一个新的数据块，形状为切片后的形状。
 
 生成的 Tile 不占用任何额外的 SPM 空间，只是对原数据块的一种新的视图（view）。
 
@@ -186,7 +218,7 @@ x = kdt.alloc_spm((4, 3))  # 分配一个 4x3 的数据块
 #                  [4, 5, 6],
 #                  [7, 8, 9],
 #                  [10, 11, 12]]
-y = kdt.slice(x, axis=0, start=1, end=3)  # 对 x 在第 0 维度上切片，取第 1 行到第 3 行
+y = kdt.slice(x, dim=0, start=1, end=3)  # 对 x 在第 0 维度上切片，取第 1 行到第 3 行
 # 现在 y 的内容为 [[4, 5, 6],
 #                  [7, 8, 9]]
 ```
@@ -205,34 +237,66 @@ y = x[:, 1:10, 3]
 #### `kdt.exp`
 
 ```python
-kdt.exp(x: Tile, out: Tile, base: float)
+kdt.exp(x: Tile, out: Tile, y: float)
 ```
 
-逐元素计算 $out = base^{x}$，其中 `base` 必须大于 0。
+逐元素计算 $out = y^{x}$，其中 `y` 必须大于 0。
 
 #### `kdt.log`
 
 ```python
-kdt.log(x: Tile, out: Tile, base: float)
+kdt.log(x: Tile, out: Tile, y: float)
 ```
 
-逐元素计算 $out = \log_{base}(x)$，其中 `base` 必须大于 0 且不等于 1。
+逐元素计算 $out = \log_{y}(x)$，其中 `y` 必须大于 0 且不等于 1。
 
 #### `kdt.pow`
 
 ```python
-kdt.pow(x: Tile, y: float, out: Tile)
+kdt.pow(x: Tile, out: Tile, y: float)
 ```
 逐元素计算 $out = x^{y}$。
+
+#### `kdt.add` / `kdt.sub` / `kdt.mul` / `kdt.div` / `kdt.fma`
+
+```python
+kdt.add(a: Tile, b: Tile, out: Tile)
+kdt.sub(a: Tile, b: Tile, out: Tile)
+kdt.mul(a: Tile, b: Tile, out: Tile)
+kdt.div(a: Tile, b: Tile, out: Tile)
+kdt.fma(a: Tile, b: Tile, c: Tile, out: Tile)
+```
+
+分别逐元素计算 $out = a + b$，$out = a - b$，$out = a * b$，$out = a / b$，以及 $out = a * b + c$。
 
 #### `kdt.max` / `kdt.min`
 
 ```python
-kdt.max(x: Tile, y: Tile, out: Tile)
-kdt.min(x: Tile, y: Tile, out: Tile)
+kdt.max(a: Tile, b: Tile, out: Tile)
+kdt.min(a: Tile, b: Tile, out: Tile)
 ```
 
-计算 $out = \max(x, y)$ 或 $out = \min(x, y)$。
+计算 $out = \max(a, b)$ 或 $out = \min(a, b)$。
+
+#### `kdt.logical_and` / `kdt.logical_or`
+
+```python
+kdt.logical_and(a: Tile, b: Tile, out: Tile)
+kdt.logical_or(a: Tile, b: Tile, out: Tile)
+```
+
+分别逐元素计算 $out = a \operatorname{and} b$ 和 $out = a \operatorname{or} b$。`a`，`b` 和 `out` 均必须为布尔类型的数据块。
+
+#### `kdt.le` / `kdt.leq` / `kdt.eq` / `kdt.neq`
+
+```python
+kdt.le(a: Tile, b: Tile, out: Tile)
+kdt.leq(a: Tile, b: Tile, out: Tile)
+kdt.eq(a: Tile, b: Tile, out: Tile)
+kdt.neq(a: Tile, b: Tile, out: Tile)
+```
+
+分别逐元素计算 $out = (a < b)$，$out = (a \leq b)$，$out = (a == b)$，以及 $out = (a \neq b)$。`out` 必须为布尔类型的数据块，`a` 和 `b` 必须为浮点类型的数据块。
 
 #### `kdt.matmul`
 
@@ -242,51 +306,20 @@ kdt.matmul(a: Tile, b: Tile, out: Tile)
 
 计算矩阵乘法 $out = a \times b$。假设 `a` 的形状为 `(M, K)`，`b` 的形状为 `(K, N)`，那么 `out` 的形状必须为 `(M, N)`。
 
-#### `kdt.add` / `kdt.sub` / `kdt.mul` / `kdt.div` / `kdt.fma`
-
-```python
-kdt.add(x: Tile, y: Tile, out: Tile)
-kdt.sub(x: Tile, y: Tile, out: Tile)
-kdt.mul(x: Tile, y: Tile, out: Tile)
-kdt.div(x: Tile, y: Tile, out: Tile)
-kdt.fma(x: Tile, y: Tile, z: Tile, out: Tile)
-```
-
-分别逐元素计算 $out = x + y$，$out = x - y$，$out = x * y$，$out = x / y$，以及 $out = x * y + z$。
-
-#### `kdt.le` / `kdt.leq` / `kdt.eq` / `kdt.neq`
-
-```python
-kdt.le(x: Tile, y: Tile, out: Tile)
-kdt.leq(x: Tile, y: Tile, out: Tile)
-kdt.eq(x: Tile, y: Tile, out: Tile)
-kdt.neq(x: Tile, y: Tile, out: Tile)
-```
-
-分别逐元素计算 $out = (x < y)$，$out = (x \leq y)$，$out = (x == y)$，以及 $out = (x \neq y)$。`out` 必须为布尔类型的数据块，`x` 和 `y` 必须为浮点类型的数据块。
-
-#### `kdt.and` / `kdt.or`
-
-```python
-kdt.and(x: Tile, y: Tile, out: Tile)
-kdt.or(x: Tile, y: Tile, out: Tile)
-```
-
-分别逐元素计算 $out = x \operatorname{and} y$ 和 $out = x \operatorname{or} y$。`x`，`y` 和 `out` 均必须为布尔类型的数据块。
 
 #### `kdt.reduce`
 
 ```python
-kdt.reduce(x: Tile, axis: tuple[int, ...] | int, op: str, out: Tile)
+kdt.reduce(x: Tile, dim: tuple[int, ...] | int, op: str, out: Tile)
 ```
 
-对数据块 `x` 在指定的 `axis` 维度上进行归约（reduce）操作，归约操作由参数 `op` 指定，可以是以下几种：
+对数据块 `x` 在指定的 `dim` 维度上进行归约（reduce）操作，归约操作由参数 `op` 指定，可以是以下几种：
 
 - `'sum'`：求和
 - `'max'`：求最大值
 - `'min'`：求最小值
 
-`out` 应为一个数据块，其形状为 `x` 的形状中去掉 `axis` 维度后的形状。
+`out` 应为一个数据块，其形状为 `x` 的形状中去掉 `dim` 维度后的形状。
 
 示例：
 
@@ -295,11 +328,11 @@ x = kdt.alloc_spm((2, 3))  # 分配一个 2x3 的数据块
 # 这里假设 x 的内容为 [[1, 2, 3], [4, 5, 6]]
 
 y = kdt.alloc_spm((3, ))  # 分配一个 3 元素的一维数据块用于存储结果
-kdt.reduce(x, axis=0, op='sum', out=y)  # 对 x 在第 0 维度上求和
+kdt.reduce(x, dim=0, op='sum', out=y)  # 对 x 在第 0 维度上求和
 # 现在 y 的内容为 [5, 7, 9]
 
 z = kdt.alloc_spm((2, ))  # 分配一个 2 元素的一维数据块用于存储结果
-kdt.reduce(x, axis=1, op='max', out=z)  # 对 x 在第 1 维度上求最大值
+kdt.reduce(x, dim=1, op='max', out=z)  # 对 x 在第 1 维度上求最大值
 # 现在 z 的内容为 [3, 6]
 ```
 
@@ -308,12 +341,12 @@ kdt.reduce(x, axis=1, op='max', out=z)  # 对 x 在第 1 维度上求最大值
 #### `kdt.where`
 
 ```python
-kdt.where(cond: Tile, x: Tile, y: Tile, out: Tile)
+kdt.where(cond: Tile, a: Tile, b: Tile, out: Tile)
 ```
 
-根据条件数据块 `cond` 的值，从数据块 `x` 和 `y` 中选择元素填充到 `out` 中。具体来说，对于 `cond` 中的每个元素：
-- 如果该元素为 True，则将对应位置的 `x` 中的元素赋值给 `out`。
-- 如果该元素为 False，则将对应位置的 `y` 中的元素赋值给 `out`。
+根据条件数据块 `cond` 的值，从数据块 `a` 和 `b` 中选择元素填充到 `out` 中。具体来说，对于 `cond` 中的每个元素：
+- 如果该元素为 True，则将对应位置的 `a` 中的元素赋值给 `out`。
+- 如果该元素为 False，则将对应位置的 `b` 中的元素赋值给 `out`。
 
 示例：
 
@@ -363,28 +396,41 @@ kdt.store(src: Tile, dst: Tile)
 
 #### `kdt.print`
 
+```python
+kdt.print(x: Tile, msg: str = "", print_only_if_job0: bool = False)
+```
+
+打印调试信息 `msg`，以及数据块 `x` 中的内容。如果参数 `print_only_if_job0` 为 True，则仅在当前 Job ID 为 0 时打印该信息，否则所有 Job 都会打印该信息。
+
 ### 一些限制
 
 - 在 KDT-DSL 的本体中，你只能对 Python 的 `int` 类型、以及 `kdt.Tile` 类型的数据进行操作。此外，你还可以从字典（`dict`）中读取数据（比如 `task_args` 中的数据），但除此之外的操作均不允许（比如不能对字典进行写操作）。
+- KDT-DSL 中的所有计算指令的输入都必须是数据块（`kdt.Tile`），而不能是标量（比如 Python 中的 `int`）。如果你确实有让数据块与标量做计算的需求（比如让某个数据块中的数字全部 `+1`），那么可以先使用 `alloc_spm`，在 SPM 上分配一个大小为 1 的数据块，并通过 broadcast 广播至和原数据块一样大，然后与原数据块进行计算。
+- 请通过 `import kdt` 来导入 KDT-DSL，而不是 `from kdt import *` 或者 `import kdt as XXX` 这种方式。
+- 由于出题人精力有限，KDT-DSL 仅仅支持 Python 语法的一个子集。如果你看到编译过程中报错 `kdt.language.errors.XXXError`，那么很可能是因为你使用了 KDT-DSL 不支持的 Python 语法。请参考错误信息，修改你的代码。
+  ~~饶了我吧，写这玩意的工作量跟一个编译原理的大 lab 一样，我已经献祭了一个周末了，呜呜呜   - intlsy~~
+- 如果你看到了类似 `InternalError` 的报错，那说明编译器写错了，请联系出题人修复。
 
 ## KDT-DSL 例子
 
 下面是一个计算 $\vec c = \vec a + \vec b$ 的 KDT-DSL 算子的例子：
 
 ```python
+from typing import Dict
+
 import kdt
 import torch
 
-BLOCK_SIZE = 1024   # 你可以在 kernel 外面定义常量，然后在 kernel 里面用
-
 def calculate_num_jobs(task_args: dict[str, int]) -> int:
+    BLOCK_SIZE = 4
     vec_size = task_args['vec_size']
     assert vec_size % BLOCK_SIZE == 0, "vec_size 必须是 BLOCK_SIZE 的整数倍"
     num_jobs = vec_size // BLOCK_SIZE  # 每个 job 处理 BLOCK_SIZE 个元素，因此一共需要启动 vec_size / BLOCK_SIZE 个 job
     return num_jobs
 
 @kdt.kernel(num_jobs_calculator=calculate_num_jobs)
-def vector_add_kernel(task_args: dict[str, int], input_tensors: dict[str, Tile], output_tensors: dict[str, Tile]):
+def vector_add_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
+    BLOCK_SIZE = 4   # 目前 kdt.kernel 还不能用 global 变量，所以这里重新定义一遍
     vec_size = task_args['vec_size']
     job_id = kdt.get_job_id()  # 获取当前 job 的 ID
     start_idx = job_id * BLOCK_SIZE  # 计算当前 job 处理的起始索引
@@ -396,32 +442,36 @@ def vector_add_kernel(task_args: dict[str, int], input_tensors: dict[str, Tile],
     c_tile = kdt.alloc_spm((BLOCK_SIZE,), dtype='float32')
 
     # 加载输入数据到 SPM
-    kdt.load(input_tensors['a'][start_idx:end_idx], a_tile)
-    kdt.load(input_tensors['b'][start_idx:end_idx], b_tile)
+    kdt.load(io_tensors['a'][start_idx: end_idx], a_tile)
+    kdt.load(io_tensors['b'][start_idx: end_idx], b_tile)
 
     # 执行向量加法
     kdt.add(a_tile, b_tile, c_tile)
 
     # 存储结果回显存
-    kdt.store(c_tile, output_tensors['c'][start_idx:end_idx])
+    kdt.store(c_tile, io_tensors['c'][start_idx: end_idx])
 
 def main():
-    vec_size = 8192  # 向量大小
+    vec_size = 16  # 向量大小
     a = torch.randn(vec_size, dtype=torch.float32)  # 输入向量 a
     b = torch.randn(vec_size, dtype=torch.float32)  # 输入向量 b
     c = torch.empty(vec_size, dtype=torch.float32)  # 输出向量 c
 
     task_args = {'vec_size': vec_size}
-    input_tensors = {'a': a, 'b': b}
-    output_tensors = {'c': c}
+    io_tensors = {'a': a, 'b': b, 'c': c}
 
-    kdt.launch_kernel(vector_add_kernel, task_args, input_tensors, output_tensors)
+    compiled_kernel = vector_add_kernel.compile(task_args, io_tensors)
+    # compiled_kernel.print_ir()  # 打印中间表示（IR）
+    kdt.launch_kernel(compiled_kernel, io_tensors)
 
     print("Result c:", c)
     assert torch.allclose(c, a + b), "结果不正确！"
+
+if __name__ == '__main__':
+    main()
 ```
 
-（这个例子可以在测试点 1 中拿到正确性分数，但性能很差）
+（这个例子可以在测试点 1 中拿到一部分正确性分数，但性能很差）
 
 ## GPU 体系结构建模
 

@@ -15,6 +15,9 @@ class IRVisitor(abc.ABC):
     def visit_GetJobIdExpr(self, node: GetJobIdExpr):
         pass
 
+    def visit_UnaryExpr(self, node: UnaryExpr):
+        pass
+
     def visit_BinaryExpr(self, node: BinaryExpr):
         pass
 
@@ -22,20 +25,20 @@ class IRVisitor(abc.ABC):
     def visit_TileStorage(self, node: TileStorage):
         pass
 
-    def visit_TileView(self, node: TileView):
+    def visit_Tile(self, node: Tile):
         pass
     
     # Instructions
     def visit_Unary(self, node: Unary):
         pass
 
-    def visit_MatMul(self, node: MatMul):
-        pass
-
     def visit_Binary(self, node: Binary):
         pass
 
     def visit_Compare(self, node: Compare):
+        pass
+
+    def visit_MatMul(self, node: MatMul):
         pass
 
     def visit_FMA(self, node: FMA):
@@ -84,6 +87,9 @@ class AutoRecursiveIRVisitor(IRVisitor):
     def visit_GetJobIdExpr(self, node: GetJobIdExpr):
         pass
 
+    def visit_UnaryExpr(self, node: UnaryExpr):
+        node.operand.accept(self)
+        
     def visit_BinaryExpr(self, node: BinaryExpr):
         node.left.accept(self)
         node.right.accept(self)
@@ -92,22 +98,22 @@ class AutoRecursiveIRVisitor(IRVisitor):
     def visit_TileStorage(self, node: TileStorage):
         pass
 
-    def visit_TileView(self, node: TileView):
+    def visit_Tile(self, node: Tile):
         node.storage.accept(self)
 
     # Instructions
     def visit_Unary(self, node: Unary):
-        node.src.accept(self)
+        node.x.accept(self)
         node.out.accept(self)
 
     def visit_Binary(self, node: Binary):
-        node.src1.accept(self)
-        node.src2.accept(self)
+        node.a.accept(self)
+        node.b.accept(self)
         node.out.accept(self)
 
     def visit_Compare(self, node: Compare):
-        node.src1.accept(self)
-        node.src2.accept(self)
+        node.a.accept(self)
+        node.b.accept(self)
         node.out.accept(self)
 
     def visit_MatMul(self, node: MatMul):
@@ -127,8 +133,8 @@ class AutoRecursiveIRVisitor(IRVisitor):
 
     def visit_Where(self, node: Where):
         node.cond.accept(self)
-        node.x.accept(self)
-        node.y.accept(self)
+        node.a.accept(self)
+        node.b.accept(self)
         node.out.accept(self)
 
     def visit_Fill(self, node: Fill):
