@@ -3,20 +3,26 @@ Compilation error classes for the KDT-DSL frontend compiler.
 """
 
 from typing import Optional
+import ast
 
 
 class CompilationError(Exception):
     """Base class for all compilation errors."""
-    def __init__(self, message: str, node=None):
+    def __init__(self, message: str, node: Optional[ast.AST]=None, ast_start_lineno: Optional[int]=None):
         super().__init__(message)
         self.message = message
-        self.node = node  # AST node that caused the error
-        self.lineno = getattr(node, 'lineno', None) if node else None
+        self.node = node
+        self.ast_start_lineno = ast_start_lineno
 
     def __str__(self) -> str:
-        if self.lineno:
-            return f"Line {self.lineno}: {self.message}"
-        return self.message
+        lineno = getattr(self.node, 'lineno', None)
+        col_offset = getattr(self.node, 'col_offset', None)
+        msg = ''
+        if lineno is not None:
+            msg += f"Line {self.ast_start_lineno+lineno}, "
+        if col_offset is not None:
+            msg += f"Col {col_offset}, "
+        return msg + self.message
 
 
 class TypeError(CompilationError):

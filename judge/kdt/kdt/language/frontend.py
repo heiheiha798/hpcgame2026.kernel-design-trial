@@ -126,6 +126,7 @@ class FrontendCompiler:
             Kernel IR object
         """
         # Get source code and AST tree
+        _, start_lineno = inspect.findsource(func)
         source = inspect.getsource(func)
         module = ast.parse(source)
 
@@ -169,7 +170,7 @@ class FrontendCompiler:
         # Define global scalars in symbol table
 
         # Traverse AST to generate IR
-        visitor = ASTVisitor(symbol_table)
+        visitor = ASTVisitor(symbol_table, start_lineno)
         visitor.visit(func_def)
 
         # Execute num_jobs_calculator

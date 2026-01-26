@@ -68,8 +68,9 @@ class ASTVisitor(ast.NodeVisitor):
 
     _KDT_ALL_INSTRUCTIONS = list(_KDT_INSTRUCTIONS.keys()) + list(_KDT_UNARY_INSTRUCTIONS.keys()) + list(_KDT_BINARY_INSTRUCTIONS.keys()) + list(_KDT_COMPARE_INSTRUCTIONS.keys())
 
-    def __init__(self, symbol_table: SymbolTable):
+    def __init__(self, symbol_table: SymbolTable, start_lineno: int):
         self.symbol_table = symbol_table
+        self.start_lineno = start_lineno
         self.current_instructions: List[ir.Instruction] = []
         self.kernel_name: Optional[str] = None
         self.loop_depth = 0  # Flag to detect alloc_spm in loops
@@ -83,6 +84,8 @@ class ASTVisitor(ast.NodeVisitor):
         except CompilationError as e:
             if not e.node:
                 e.node = node
+            if not e.ast_start_lineno:
+                e.ast_start_lineno = self.start_lineno
             raise
 
     def visit_Module(self, node: ast.Module) -> Any:
