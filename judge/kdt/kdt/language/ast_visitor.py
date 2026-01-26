@@ -217,8 +217,7 @@ class ASTVisitor(ast.NodeVisitor):
         self.symbol_table.push_scope()
         self.symbol_table.define(loop_var, SymbolInfo(
             name=loop_var,
-            var_type=VarType.SCALAR,
-            value=ir.ConstantExpr(ir.ConstantExprDataType.INT, 0)   # Just a placeholder
+            var_type=VarType.LOOP_VAR
         ))
 
         # Process loop body
@@ -536,6 +535,8 @@ class ASTVisitor(ast.NodeVisitor):
                 return info.value
             elif info.var_type == VarType.DICT:
                 return info.data
+            elif info.var_type == VarType.LOOP_VAR:
+                return self._resolve_expr(node)
             else:
                 raise TypeError(
                     f"Unsupported variable type for expression: {info.var_type}",
@@ -679,11 +680,15 @@ class ASTVisitor(ast.NodeVisitor):
         elif isinstance(node, ast.Name):
             # Variable reference
             info = self._get_variable_info(node.id)
-            if info.var_type != VarType.SCALAR:
+            if info.var_type != VarType.SCALAR and info.var_type != VarType.LOOP_VAR:
                 raise TypeError(f"Expected scalar expression, got {node.id} (type={info.var_type})")
-            if info.value is None:
-                raise SymbolError(f"Scalar variable {node.id} has no value")
-            return info.value
+            if info.var_type == VarType.LOOP_VAR:
+                # Loop variable
+                return ir.LoopVarExpr(node.id)
+            else:
+                if info.value is None:
+                    raise SymbolError(f"Scalar variable {node.id} has no value")
+                return info.value
         
         elif isinstance(node, ast.UnaryOp):
             # Unary operation

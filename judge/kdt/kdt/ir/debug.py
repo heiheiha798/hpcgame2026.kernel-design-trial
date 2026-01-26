@@ -18,6 +18,9 @@ class IRPrintor(IRVisitor):
     def visit_GetJobIDExpr(self, node: GetJobIdExpr):
         self._print(str(node))
     
+    def visit_LoopVarExpr(self, node: LoopVarExpr):
+        self._print(str(node))
+        
     def visit_UnaryExpr(self, node: UnaryExpr):
         self._print(str(node))
         self.indent_level += 1

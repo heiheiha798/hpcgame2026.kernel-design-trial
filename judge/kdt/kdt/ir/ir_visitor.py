@@ -16,6 +16,9 @@ class IRVisitor(abc.ABC):
     def visit_GetJobIdExpr(self, node: GetJobIdExpr) -> Any:
         pass
 
+    def visit_LoopVarExpr(self, node: LoopVarExpr) -> Any:
+        pass
+
     def visit_UnaryExpr(self, node: UnaryExpr) -> Any:
         pass
 
@@ -86,6 +89,9 @@ class AutoRecursiveIRVisitor(IRVisitor):
         pass
 
     def visit_GetJobIdExpr(self, node: GetJobIdExpr) -> Any:
+        pass
+
+    def visit_LoopVarExpr(self, node: LoopVarExpr) -> Any:
         pass
 
     def visit_UnaryExpr(self, node: UnaryExpr) -> Any:

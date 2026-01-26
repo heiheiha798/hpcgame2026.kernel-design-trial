@@ -164,6 +164,24 @@ class GetJobIdExpr(Expr):
         return visitor.visit_GetJobIdExpr(self)
 
 
+class LoopVarExpr(Expr):
+    """Expression representing a loop variable."""
+    def __init__(self, name: str):
+        self.name = name
+
+    def __repr__(self):
+        return f"LoopVarExpr({self.name})"
+    
+    def __str__(self) -> str:
+        return self.name
+    
+    def as_constant(self) -> None:
+        return None
+
+    def accept(self, visitor: 'IRVisitor'):
+        return visitor.visit_LoopVarExpr(self)
+    
+    
 class UnaryExpr(Expr):
     """Unary operation on an expression."""
     def __init__(self, op: UnaryExprOp, operand: Expr):

@@ -13,6 +13,7 @@ class VarType(Enum):
     """Variable type classification."""
     TILE = "tile"
     SCALAR = "scalar"
+    LOOP_VAR = "loop_var"  # Special scalar used as loop variable
     DICT = "dict"   # Only for task_args (whose elements are int scalars) or io_tensors (whose elements are tiles)
 
 

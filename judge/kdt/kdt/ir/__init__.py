@@ -16,6 +16,7 @@ from kdt.ir.ir import (
     Expr,
     ConstantExpr,
     GetJobIdExpr,
+    LoopVarExpr,
     UnaryExpr,
     BinaryExpr,
     # Shape and tile references
@@ -57,6 +58,7 @@ __all__ = [
     'Expr',
     'ConstantExpr',
     'GetJobIdExpr',
+    'LoopVarExpr',
     'UnaryExpr',
     'BinaryExpr',
     'Shape',
