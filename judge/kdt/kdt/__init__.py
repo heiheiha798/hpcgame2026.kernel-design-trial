@@ -10,6 +10,7 @@ from functools import wraps
 # Re-export public API from language module
 from kdt.language import kernel, launch_kernel
 from kdt.ir import Tile
+from kdt import utils
 import kdt
 
 # ----------------------------------------------------------------------
