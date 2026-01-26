@@ -41,6 +41,9 @@ def launch_kernel(
                 f"IO tensor '{name}' has shape {cur_tensor_meta.shape} and dtype {cur_tensor_meta.dtype}, "
                 f"but kernel expects shape {meta.shape} and dtype {meta.dtype}"
             )
+        if tensor.device.type != 'cpu':
+            raise ValueError(f"IO tensor '{name}' must be on CPU for simulation")
+        
     for name in io_tensors.keys():
         if name not in expected_io_tensors:
             raise ValueError(f"IO tensor '{name}' provided but not expected by kernel")
