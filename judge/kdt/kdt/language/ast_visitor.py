@@ -606,8 +606,8 @@ class ASTVisitor(ast.NodeVisitor):
                 "Too many indices for tile subscript",
                 node
             )
-        dim_idx = 0
-        for t in cur_slice.elts:
+        new_value_dim_idx = 0
+        for old_value_dim_idx, t in enumerate(cur_slice.elts):
             if isinstance(t, ast.Slice):
                 # Slice operation
                 if t.step is not None:
@@ -616,9 +616,9 @@ class ASTVisitor(ast.NodeVisitor):
                         t
                     )
                 start = self._resolve_expr(t.lower) if t.lower else ir.ConstantExpr(ir.ConstantExprDataType.INT, 0)
-                end = self._resolve_expr(t.upper) if t.upper else value.shape[0]
-                value = value.get_sliced(dim_idx, start, end)
-                dim_idx += 1
+                end = self._resolve_expr(t.upper) if t.upper else value.shape[old_value_dim_idx]
+                value = value.get_sliced(new_value_dim_idx, start, end)
+                new_value_dim_idx += 1
             elif isinstance(t, ast.Constant) and t.value is Ellipsis:
                 raise UnsupportedFeatureError(
                     "Ellipsis (...) not supported in subscript",
@@ -626,8 +626,8 @@ class ASTVisitor(ast.NodeVisitor):
                 )
             else:
                 cur_index = self._resolve_expr(t)
-                value = value.get_indexed(dim_idx, cur_index)
-                # Note: after indexing, the dimension is removed, so do not increment dim_idx
+                value = value.get_indexed(new_value_dim_idx, cur_index)
+                # Note: after indexing, the dimension is removed, so do not increment new_value_dim_idx
         return value
 
     def _parse_shape(self, node: ast.expr) -> List[ir.Expr]:
