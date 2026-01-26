@@ -140,7 +140,6 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         base_array = self.context.get_global_array(storage) if storage.space == MemorySpace.GLOBAL else self.context.get_spm_array(storage)
 
         # Evaluate shape dimensions to integers
-        # TODO Evaluate shape upon execution instead of every access
         shape = []
         for dim_expr in tile.shape.dims:
             dim_val = dim_expr.accept(self)
