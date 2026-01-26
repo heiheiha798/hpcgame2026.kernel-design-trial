@@ -83,11 +83,6 @@ class Scope:
             return self.parent.lookup(name)
         return None
 
-    def lookup_local(self, name: str) -> Optional[SymbolInfo]:
-        """Look up a symbol only in this scope (without looking into parent)."""
-        return self.symbols.get(name)
-
-
 class SymbolTable:
     """Manages nested scopes during compilation."""
     def __init__(self):
@@ -115,8 +110,3 @@ class SymbolTable:
     def lookup(self, name: str) -> Optional[SymbolInfo]:
         """Look up a symbol from the current scope outward."""
         return self.current_scope.lookup(name)
-
-    def lookup_global(self, name: str) -> Optional[SymbolInfo]:
-        """Look up a symbol only in the global scope."""
-        return self.global_scope.lookup_local(name)
-    # TODO Remove?
