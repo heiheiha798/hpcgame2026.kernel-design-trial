@@ -107,16 +107,10 @@ class ASTVisitor(ast.NodeVisitor):
     def visit_Assign(self, node: ast.Assign) -> Any:
         """Visit assignment statement."""
         if len(node.targets) != 1:
-            raise UnsupportedFeatureError(
-                "Multiple assignment targets not supported",
-                node
-            )
+            raise UnsupportedFeatureError("Multiple assignment targets not supported")
         target = node.targets[0]
         if not isinstance(target, ast.Name):
-            raise UnsupportedFeatureError(
-                "Only simple variable assignments are supported",
-                node
-            )
+            raise UnsupportedFeatureError("Only simple variable assignments are supported")
 
         var_name = target.id
         value = self._visit_expr(node.value)
@@ -150,10 +144,7 @@ class ASTVisitor(ast.NodeVisitor):
             )
             self.symbol_table.define(var_name, info)
         else:
-            raise CompilationError(
-                f"Unsupported assignment value type: {type(value)}",
-                node
-            )
+            raise CompilationError(f"Unsupported assignment value type: {type(value)}")
 
     def visit_Expr(self, node: ast.Expr) -> Any:
         """Visit expression statement (e.g., function call)."""
@@ -166,19 +157,13 @@ class ASTVisitor(ast.NodeVisitor):
             # Tile or scalar expression without assignment - ignore
             pass
         else:
-            raise CompilationError(
-                f"Unsupported expression statement: {type(value)}",
-                node
-            )
+            raise CompilationError(f"Unsupported expression statement: {type(value)}")
 
     def visit_For(self, node: ast.For) -> Any:
         """Visit for loop."""
         # Check that iter is a call to range()
         if not isinstance(node.iter, ast.Call) or not isinstance(node.iter.func, ast.Name) or node.iter.func.id != 'range':
-            raise UnsupportedFeatureError(
-                "Only for loops with range() are supported",
-                node
-            )
+            raise UnsupportedFeatureError("Only for loops with range() are supported")
 
         # Parse range arguments
         args = node.iter.args
@@ -189,19 +174,13 @@ class ASTVisitor(ast.NodeVisitor):
             start = self._resolve_expr(args[0])
             end = self._resolve_expr(args[1])
         elif len(args) == 3:
-            raise UnsupportedFeatureError(
-                "for loops with step argument are not supported",
-                node
-            )
+            raise UnsupportedFeatureError("for loops with step argument are not supported")
         else:
-            raise SyntaxError("range() must takes 1~3 arguments", node.iter)
+            raise SyntaxError("range() must takes 1~3 arguments")
 
         # Loop variable
         if not isinstance(node.target, ast.Name):
-            raise UnsupportedFeatureError(
-                "Only simple loop variables are supported",
-                node
-            )
+            raise UnsupportedFeatureError("Only simple loop variables are supported")
         loop_var = node.target.id
 
         # Enter loop scope
@@ -231,10 +210,7 @@ class ASTVisitor(ast.NodeVisitor):
 
     def visit_If(self, node: ast.If) -> Any:
         """Visit if statement."""
-        raise UnsupportedFeatureError(
-            "if statements are not supported in KDT-DSL",
-            node
-        )
+        raise UnsupportedFeatureError("if statements are not supported in KDT-DSL")
 
     def visit_Call(self, node: ast.Call) -> Any:
         """Visit function call."""
@@ -246,15 +222,9 @@ class ASTVisitor(ast.NodeVisitor):
         elif isinstance(node.func, ast.Name):
             # Direct function call (e.g., range())
             # Handled elsewhere
-            raise UnsupportedFeatureError(
-                f"Unsupported function call: {node.func.id}",
-                node
-            )
+            raise UnsupportedFeatureError(f"Unsupported function call: {node.func.id}")
         else:
-            raise UnsupportedFeatureError(
-                "Unsupported call expression",
-                node
-            )
+            raise UnsupportedFeatureError("Unsupported call expression")
 
     def _visit_kdt_call(self, node: ast.Call) -> Any:
         """Handle kdt.xxx() call."""
@@ -270,19 +240,13 @@ class ASTVisitor(ast.NodeVisitor):
         elif func_attr in self._KDT_ALL_INSTRUCTIONS:
             return self._handle_kdt_instruction(node)
         else:
-            raise SyntaxError(
-                f"Unsupported KDT-DSL function: kdt.{func_attr}",
-                node
-            )
+            raise SyntaxError(f"Unsupported KDT-DSL function: kdt.{func_attr}")
 
     def _handle_alloc_spm(self, node: ast.Call) -> ir.Tile:
         """Handle kdt.alloc_spm(shape, init_value=0, dtype='float32')."""
         # Check not in loop
         if self.loop_depth > 0:
-            raise SemanticError(
-                "kdt.alloc_spm cannot be called inside a loop",
-                node
-            )
+            raise SemanticError("kdt.alloc_spm cannot be called inside a loop")
 
         # Parse arguments
         args = self._parse_func_call_args(node, [
@@ -306,10 +270,7 @@ class ASTVisitor(ast.NodeVisitor):
             const = dim.as_constant()
             if const is None:
                 # Shape dimensions must be constant integers
-                raise ConstantRequiredError(
-                    "kdt.alloc_spm shape dimensions must be constant integers",
-                    shape_dims
-                )
+                raise ConstantRequiredError("kdt.alloc_spm shape dimensions must be constant integers")
             const_dims.append(const)
 
         storage = ir.TileStorage(const_dims, dtype, ir.MemorySpace.SPM, args['name'])
@@ -321,10 +282,7 @@ class ASTVisitor(ast.NodeVisitor):
     def _handle_get_job_id(self, node: ast.Call) -> ir.Expr:
         """Handle kdt.get_job_id()."""
         if node.args or node.keywords:
-            raise SyntaxError(
-                "kdt.get_job_id() takes no arguments",
-                node
-            )
+            raise SyntaxError("kdt.get_job_id() takes no arguments")
         return ir.GetJobIdExpr()
 
     def _handle_shape_operation(self, node: ast.Call) -> ir.Tile:
@@ -503,7 +461,7 @@ class ASTVisitor(ast.NodeVisitor):
                 args['print_only_if_job0']
             )
         else:
-            raise InternalError("Unhandled KDT instruction", node)
+            raise InternalError("Unhandled KDT instruction")
 
         self._add_instruction(instr)
         return instr
@@ -556,7 +514,7 @@ class ASTVisitor(ast.NodeVisitor):
             if not isinstance(node.value, ast.Name):
                 raise TypeError(
                     "Only dictionary variables can be indexed with subscript",
-                    node.value
+                    node
                 )
             dict_name = node.value.id
             key = ast.literal_eval(node.slice)
@@ -587,7 +545,7 @@ class ASTVisitor(ast.NodeVisitor):
         else:
             raise TypeError(
                 "Only tiles can be indexed with subscript",
-                node.value
+                node
             )
 
         cur_slice = node.slice
@@ -729,10 +687,7 @@ class ASTVisitor(ast.NodeVisitor):
             raise SyntaxError(f"Unsupported function call in expression: {ast.dump(node)}")
 
         else:
-            raise UnsupportedFeatureError(
-                f"Unsupported expression type: {node.__class__.__name__}",
-                node
-            )
+            raise UnsupportedFeatureError(f"Unsupported expression type: {node.__class__.__name__}")
 
     @staticmethod
     def _binop_to_BinaryExprOp(op: ast.operator) -> ir.BinaryExprOp:
@@ -784,7 +739,7 @@ class ASTVisitor(ast.NodeVisitor):
                 res = self._resolve_expr(node)
                 const = res.as_constant()
                 if const is None:
-                    raise ConstantRequiredError(f"Expect argument to be a compile-time constant, but found: {res}", node)
+                    raise ConstantRequiredError(f"Expect argument to be a compile-time constant, but found: {res}")
                 dtype_map = {
                     InterpretOptions.CONST_INT: int,
                     InterpretOptions.CONST_FLOAT: float,
@@ -796,10 +751,10 @@ class ASTVisitor(ast.NodeVisitor):
             elif interpret_as == InterpretOptions.STRING:
                 res = ast.literal_eval(node)
                 if not isinstance(res, str):
-                    raise TypeError(f"Expect argument to be a string, but found: {type(res)}: {res}", node)
+                    raise TypeError(f"Expect argument to be a string, but found: {type(res)}: {res}")
                 return res
             else:
-                raise InternalError(f"Unknown interpret_as: {interpret_as}", node)
+                raise InternalError(f"Unknown interpret_as: {interpret_as}")
 
         assert isinstance(node, ast.Call)
         fitted_args = {}
@@ -828,7 +783,4 @@ class ASTVisitor(ast.NodeVisitor):
 
     def generic_visit(self, node: ast.AST) -> Any:
         """Called for nodes without specific visitor methods."""
-        raise UnsupportedFeatureError(
-            f"Unsupported Python construct: {node.__class__.__name__}",
-            node
-        )
+        raise UnsupportedFeatureError(f"Unsupported Python construct: {node.__class__.__name__}")
