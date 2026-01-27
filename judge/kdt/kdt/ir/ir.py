@@ -3,7 +3,6 @@ from enum import Enum
 from typing import List, Tuple, Union, Optional, Dict, TYPE_CHECKING
 import copy
 
-from kdt.ir.errors import IRException
 
 if TYPE_CHECKING:
     from kdt.ir.ir_visitor import IRVisitor  # 导入第二个文件的类型
@@ -81,6 +80,23 @@ class CompareOp(Enum):
     EQ = "eq"
     NEQ = "neq"
 
+# ----------------------------------------------------------------------
+# IR Location Info
+# ----------------------------------------------------------------------
+
+class IRLoc:
+    """
+    Location information for IR nodes.
+    """
+    lineno: Optional[int] = None
+    col_offset: Optional[int] = None
+
+    def __init__(self, node = None):
+        self.lineno = getattr(node, 'lineno', None)
+        self.col_offset = getattr(node, 'col_offset', None)
+
+from kdt.language.errors import IRException
+from .errors import RuntimeError # To avoid circular import
 
 # ----------------------------------------------------------------------
 # Base IR Node
@@ -90,8 +106,10 @@ class IRNode(abc.ABC):
     """
     The base class for all Intermediate Representation (IR) nodes.
     """
+    def __init__(self, **kwargs):
+        self.loc = kwargs.pop('loc', IRLoc())
 
-    @abc.abstractmethod
+
     def accept(self, visitor: 'IRVisitor'):
         """
         Accept a visitor for traversing the IR tree.
@@ -102,6 +120,25 @@ class IRNode(abc.ABC):
         Returns:
             The result of the visitor's visit method.
         """
+        method_name = f"visit_{self.__class__.__name__}"
+        method = getattr(visitor, method_name, getattr(visitor, 'generic_visit', None))
+
+        if not method:
+            raise NotImplementedError(
+                f"Visitor {type(visitor).__name__} does not implement {method_name} "
+                f"and lacks a generic_visit method."
+            )
+        
+        try:
+            return method(self)
+        except RuntimeError as e:
+            if not e.loc:
+                e.loc = self.loc
+            if not e.ast_start_lineno:
+                context = getattr(visitor, "context", None)
+                if context is not None:
+                    e.ast_start_lineno = context.start_lineno
+            raise
 
 # ----------------------------------------------------------------------
 # Expressions (for scalar value calculation)
@@ -109,6 +146,9 @@ class IRNode(abc.ABC):
 
 class Expr(IRNode):
     """Base class for scalar expressions."""
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
     @abc.abstractmethod
     def as_constant(self) -> Optional[ExprValueT]:
         """
@@ -120,22 +160,10 @@ class Expr(IRNode):
     def is_constant(self) -> bool:
         return self.as_constant() is not None
 
-    @abc.abstractmethod
-    def accept(self, visitor: 'IRVisitor'):
-        """
-        Accept a visitor for traversing the IR tree.
-
-        Args:
-            visitor: The visitor instance to accept.
-
-        Returns:
-            The result of the visitor's visit method.
-        """
-
-
 class ConstantExpr(Expr):
     """Constant scalar value."""
-    def __init__(self, dtype: ConstantExprDataType, value: ExprValueT):
+    def __init__(self, dtype: ConstantExprDataType, value: ExprValueT, **kwargs):
+        super().__init__(**kwargs)
         self.dtype = dtype
         self.value = value
 
@@ -148,25 +176,23 @@ class ConstantExpr(Expr):
     def as_constant(self) -> ExprValueT:
         return self.value
 
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_ConstantExpr(self)
-
 
 class GetJobIdExpr(Expr):
     """Expression representing the current job ID."""
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
     def __repr__(self):
         return "GetJobIdExpr()"
 
     def as_constant(self) -> None:
         return None
 
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_GetJobIdExpr(self)
-
 
 class LoopVarExpr(Expr):
     """Expression representing a loop variable."""
-    def __init__(self, name: str):
+    def __init__(self, name: str, **kwargs):
+        super().__init__(**kwargs)
         self.name = name
 
     def __repr__(self):
@@ -177,14 +203,12 @@ class LoopVarExpr(Expr):
     
     def as_constant(self) -> None:
         return None
-
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_LoopVarExpr(self)
     
     
 class UnaryExpr(Expr):
     """Unary operation on an expression."""
-    def __init__(self, op: UnaryExprOp, operand: Expr):
+    def __init__(self, op: UnaryExprOp, operand: Expr, **kwargs):
+        super().__init__(**kwargs)
         if op not in UnaryExprOp:
             raise IRException(f"Unsupported operation: {op}")
         self.op = op
@@ -206,14 +230,12 @@ class UnaryExpr(Expr):
             return not operand_val
         else:
             raise IRException(f"Unsupported operation: {self.op}")
-
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_UnaryExpr(self)
     
 
 class BinaryExpr(Expr):
     """Binary operation on two expressions."""
-    def __init__(self, op: BinaryExprOp, left: Expr, right: Expr):
+    def __init__(self, op: BinaryExprOp, left: Expr, right: Expr, **kwargs):
+        super().__init__(**kwargs)
         if op not in BinaryExprOp:
             raise IRException(f"Unsupported operation: {op}")
         self.op = op
@@ -276,9 +298,6 @@ class BinaryExpr(Expr):
         else:
             raise IRException(f"Unsupported operation: {self.op}")
 
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_BinaryExpr(self)
-
 # ----------------------------------------------------------------------
 # Shape
 # ----------------------------------------------------------------------
@@ -336,7 +355,8 @@ class TileStorage(IRNode):
     Its shape must be static (int constants)
     """
     _counter = 0 # counter for anonymous storages
-    def __init__(self, shape: List[int], dtype: DataType, space: MemorySpace, name: str):
+    def __init__(self, shape: List[int], dtype: DataType, space: MemorySpace, name: str, **kwargs):
+        super().__init__(**kwargs)
         self.shape = shape
         self.shape_as_Shape = Shape([ConstantExpr(ConstantExprDataType.INT,dim) for dim in shape]) # type: ignore
         self.dtype = dtype
@@ -355,9 +375,6 @@ class TileStorage(IRNode):
     
     def __repr__(self):
         return f"TileStorage(name={self.name}, shape={self.shape}, dtype={self.dtype}, space={self.space})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_TileStorage(self)
 
 class Tile(IRNode):
     """
@@ -369,7 +386,9 @@ class Tile(IRNode):
                  storage: TileStorage,
                  shape: Shape,
                  start_index: Optional[Expr] = None,
-                 strides: Optional[List[int]] = None):
+                 strides: Optional[List[int]] = None,
+                 **kwargs):
+        super().__init__(**kwargs)
         self.is_trival_start_index = start_index is None  # For `__repr__()`
         self.is_trival_strides = strides is None
         if start_index is None:
@@ -474,9 +493,6 @@ class Tile(IRNode):
         暂时定义一个空的 __getitem__ 操作，避免写 kernel 时 linter 报错
         """
         pass
-
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Tile(self)
     
 # ----------------------------------------------------------------------
 # Instructions
@@ -486,10 +502,13 @@ class Instruction(IRNode):
     """
     Base class for all KDT-DSL instructions.
     """
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
 
 class Unary(Instruction):
     """Base for unary elementwise operations."""
-    def __init__(self, op: UnaryOp, x: Tile, out: Tile, y: Expr):
+    def __init__(self, op: UnaryOp, x: Tile, out: Tile, y: Expr, **kwargs):
+        super().__init__(**kwargs)
         self.op = op
         self.x = x
         self.out = out
@@ -498,12 +517,10 @@ class Unary(Instruction):
     def __repr__(self):
         return f"{self.op}(x={self.x}, out={self.out}, y={self.y})"
 
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Unary(self)
-
 class Binary(Instruction):
     """Base for binary elementwise operations."""
-    def __init__(self, op: BinaryOp, a: Tile, b: Tile, out: Tile):
+    def __init__(self, op: BinaryOp, a: Tile, b: Tile, out: Tile, **kwargs):
+        super().__init__(**kwargs)
         self.op = op
         self.a = a
         self.b = b
@@ -511,13 +528,11 @@ class Binary(Instruction):
 
     def __repr__(self):
         return f"{self.op}(a={self.a}, b={self.b}, out={self.out})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Binary(self)
 
 class Compare(Instruction):
     """Base for comparison operations."""
-    def __init__(self, op: CompareOp, a: Tile, b: Tile, out: Tile):
+    def __init__(self, op: CompareOp, a: Tile, b: Tile, out: Tile, **kwargs):
+        super().__init__(**kwargs)
         self.op = op
         self.a = a
         self.b = b
@@ -525,32 +540,28 @@ class Compare(Instruction):
 
     def __repr__(self):
         return f"{self.op}(a={self.a}, b={self.b}, out={self.out})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Compare(self)
 
 class MatMul(Instruction):
     """
     kdt.matmul(a, b, out)
     Matrix multiplication.
     """
-    def __init__(self, a: Tile, b: Tile, out: Tile):
+    def __init__(self, a: Tile, b: Tile, out: Tile, **kwargs):
+        super().__init__(**kwargs)
         self.a = a
         self.b = b
         self.out = out
 
     def __repr__(self):
         return f"MatMul(a={self.a}, b={self.b}, out={self.out})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_MatMul(self)
 
 class FMA(Instruction):
     """
     kdt.fma(a, b, c, out)
     Fused multiply-add: out = a * b + c
     """
-    def __init__(self, a: Tile, b: Tile, c: Tile, out: Tile):
+    def __init__(self, a: Tile, b: Tile, c: Tile, out: Tile, **kwargs):
+        super().__init__(**kwargs)
         self.a = a
         self.b = b
         self.c = c
@@ -558,16 +569,14 @@ class FMA(Instruction):
 
     def __repr__(self):
         return f"FMA(a={self.a}, b={self.b}, c={self.c}, out={self.out})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_FMA(self)
 
 class Reduce(Instruction):
     """
     kdt.reduce(x, dim, op, out)
     Reduces tile x along given dim with operation op.
     """
-    def __init__(self, src: Tile, dim: int, op: str, out: Tile):
+    def __init__(self, src: Tile, dim: int, op: str, out: Tile, **kwargs):
+        super().__init__(**kwargs)
         self.src = src
         self.dim = dim
         self.op = op  # 'sum', 'max', 'min'
@@ -575,9 +584,6 @@ class Reduce(Instruction):
 
     def __repr__(self):
         return f"Reduce(src={self.src}, dim={self.dim}, op={self.op}, out={self.out})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Reduce(self)
 
 # ----------------------------------------------------------------------
 # Selection instructions
@@ -588,7 +594,8 @@ class Where(Instruction):
     kdt.where(cond, x, y, out)
     Selects elements from x or y based on condition cond.
     """
-    def __init__(self, cond: Tile, a: Tile, b: Tile, out: Tile):
+    def __init__(self, cond: Tile, a: Tile, b: Tile, out: Tile, **kwargs):
+        super().__init__(**kwargs)
         self.cond = cond
         self.a = a
         self.b = b
@@ -596,9 +603,6 @@ class Where(Instruction):
 
     def __repr__(self):
         return f"Where(cond={self.cond}, x={self.a}, y={self.b}, out={self.out})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Where(self)
 
 
 class Fill(Instruction):
@@ -606,15 +610,13 @@ class Fill(Instruction):
     kdt.fill(x, value)
     Fills tile x with scalar value.
     """
-    def __init__(self, out: Tile, value: Union[float, bool]):
+    def __init__(self, out: Tile, value: Union[float, bool], **kwargs):
+        super().__init__(**kwargs)
         self.out = out
         self.value = value
 
     def __repr__(self):
         return f"Fill(out={self.out}, value={self.value})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Fill(self)
 
 
 # ----------------------------------------------------------------------
@@ -626,16 +628,14 @@ class Load(Instruction):
     kdt.load(src, dst)
     Loads from global memory to SPM.
     """
-    def __init__(self, src: Tile, dst: Tile):
+    def __init__(self, src: Tile, dst: Tile, **kwargs):
+        super().__init__(**kwargs)
         # src should be in global memory, dst in SPM
         self.src = src
         self.dst = dst
 
     def __repr__(self):
         return f"Load(src={self.src}, dst={self.dst})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Load(self)
 
 
 class Store(Instruction):
@@ -643,16 +643,14 @@ class Store(Instruction):
     kdt.store(src, dst)
     Stores from SPM to global memory.
     """
-    def __init__(self, src: Tile, dst: Tile):
+    def __init__(self, src: Tile, dst: Tile, **kwargs):
+        super().__init__(**kwargs)
         # src should be in SPM, dst in global memory
         self.src = src
         self.dst = dst
 
     def __repr__(self):
         return f"Store(src={self.src}, dst={self.dst})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Store(self)
 
 # ----------------------------------------------------------------------
 # Debug instructions
@@ -663,16 +661,14 @@ class Print(Instruction):
     kdt.print(...)
     Debug print instruction.
     """
-    def __init__(self, tile: Tile, msg: str, print_only_if_job0: bool):
+    def __init__(self, tile: Tile, msg: str, print_only_if_job0: bool, **kwargs):
+        super().__init__(**kwargs)
         self.tile = tile
         self.msg = msg
         self.print_only_if_job0 = print_only_if_job0
 
     def __repr__(self):
         return f"Print(tile={self.tile}, msg={self.msg}, print_only_if_job0={self.print_only_if_job0})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Print(self)
 
 # ----------------------------------------------------------------------
 # Program structure
@@ -682,21 +678,20 @@ class Block(IRNode):
     """
     Represents a basic block in the IR.
     """
-    def __init__(self, instructions: List[Instruction]):
+    def __init__(self, instructions: List[Instruction], **kwargs):
+        super().__init__(**kwargs)
         self.instructions = instructions
 
     def __repr__(self):
         return f"Block({len(self.instructions)} instructions)"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Block(self)
 
 
 class ForLoop(Instruction):
     """
     Represents a for-loop in the IR.
     """
-    def __init__(self, loop_var: str, start: Expr, end: Expr, body: Block):
+    def __init__(self, loop_var: str, start: Expr, end: Expr, body: Block, **kwargs):
+        super().__init__(**kwargs)
         self.loop_var = loop_var
         self.start = start
         self.end = end
@@ -704,9 +699,6 @@ class ForLoop(Instruction):
 
     def __repr__(self):
         return f"ForLoop(var={self.loop_var}, start={self.start}, end={self.end}, body={self.body})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_ForLoop(self)
 
 
 class Kernel(IRNode):
@@ -718,7 +710,9 @@ class Kernel(IRNode):
                  io_tile_storage_defs: List[TileStorage],
                  spm_tile_storage_defs: List[TileStorage],
                  body: Block,
-                 num_jobs: int):
+                 num_jobs: int,
+                 **kwargs):
+        super().__init__(**kwargs)
         self.name = name
         self.io_tile_storage_defs = io_tile_storage_defs
         self.spm_tile_storage_defs = spm_tile_storage_defs
@@ -727,6 +721,3 @@ class Kernel(IRNode):
 
     def __repr__(self):
         return f"Kernel(name={self.name})"
-    
-    def accept(self, visitor: 'IRVisitor'):
-        return visitor.visit_Kernel(self)

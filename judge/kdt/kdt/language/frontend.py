@@ -54,10 +54,11 @@ class CompiledKernel:
     """
     Wrapper for a compiled kernel function.
     """
-    def __init__(self, kernel_ir: Kernel, task_args: Dict[str, Any], io_tensors_meta: Dict[str, IOTensorMeta]):
+    def __init__(self, kernel_ir: Kernel, task_args: Dict[str, Any], io_tensors_meta: Dict[str, IOTensorMeta], start_lineno: int):
         self.kernel_ir = kernel_ir
         self.task_args = task_args
         self.io_tensors_meta = io_tensors_meta
+        self.start_lineno = start_lineno
 
     def print_ir(self):
         """
@@ -85,6 +86,7 @@ class KernelFunction:
         Compile the kernel function into IR
         """
         io_tensors_meta = {name: IOTensorMeta.from_tensor(tensor) for name, tensor in io_tensors.items()}
+        _, start_lineno = inspect.findsource(self.func)
         compiler = FrontendCompiler()
         compiled_kernel = compiler.compile(
             self.func,
@@ -92,7 +94,7 @@ class KernelFunction:
             task_args,
             io_tensors_meta
         )
-        return CompiledKernel(compiled_kernel, task_args, io_tensors_meta)
+        return CompiledKernel(compiled_kernel, task_args, io_tensors_meta, start_lineno)
 
     def __call__(self, *args, **kwargs):
         raise SemanticError(

@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Union, Tuple
 import dataclasses
 
 import kdt.ir as ir
+from kdt.ir import IRLoc
 from kdt.language.errors import *
 from kdt.language.symbol_table import SymbolTable, SymbolInfo, VarType
 
@@ -168,7 +169,7 @@ class ASTVisitor(ast.NodeVisitor):
         # Parse range arguments
         args = node.iter.args
         if len(args) == 1:
-            start = ir.ConstantExpr(ir.ConstantExprDataType.INT, 0)
+            start = ir.ConstantExpr(ir.ConstantExprDataType.INT, 0, loc=IRLoc(node.iter))
             end = self._resolve_expr(args[0])
         elif len(args) == 2:
             start = self._resolve_expr(args[0])
@@ -204,8 +205,8 @@ class ASTVisitor(ast.NodeVisitor):
             self.loop_depth -= 1
 
         # Create ForLoop IR node
-        loop_block = ir.Block(loop_body_instructions)
-        for_loop = ir.ForLoop(loop_var, start, end, loop_block)
+        loop_block = ir.Block(loop_body_instructions, loc=IRLoc(node))
+        for_loop = ir.ForLoop(loop_var, start, end, loop_block, loc=IRLoc(node))
         self._add_instruction(for_loop)
 
     def visit_If(self, node: ast.If) -> Any:
@@ -273,9 +274,9 @@ class ASTVisitor(ast.NodeVisitor):
                 raise ConstantRequiredError("kdt.alloc_spm shape dimensions must be constant integers")
             const_dims.append(const)
 
-        storage = ir.TileStorage(const_dims, dtype, ir.MemorySpace.SPM, args['name'])
+        storage = ir.TileStorage(const_dims, dtype, ir.MemorySpace.SPM, args['name'], loc=IRLoc(node))
         view = storage.get_view()
-        self._add_instruction(ir.Fill(view, init_value))
+        self._add_instruction(ir.Fill(view, init_value, loc=IRLoc(node)))
         self.spm_tile_storage_defs.append(storage)
         return view
 
@@ -283,7 +284,7 @@ class ASTVisitor(ast.NodeVisitor):
         """Handle kdt.get_job_id()."""
         if node.args or node.keywords:
             raise SyntaxError("kdt.get_job_id() takes no arguments")
-        return ir.GetJobIdExpr()
+        return ir.GetJobIdExpr(loc=IRLoc(node))
 
     def _handle_shape_operation(self, node: ast.Call) -> ir.Tile:
         """Handle shape operations: squeeze, unsqueeze, broadcast_to, transpose, slice."""
@@ -340,7 +341,8 @@ class ASTVisitor(ast.NodeVisitor):
                 self._KDT_UNARY_INSTRUCTIONS[method_name],
                 args['x'],
                 args['out'],
-                args['y']
+                args['y'],
+                loc=IRLoc(node)
             )
         elif method_name in self._KDT_BINARY_INSTRUCTIONS:
             args = self._parse_func_call_args(node, [
@@ -352,7 +354,8 @@ class ASTVisitor(ast.NodeVisitor):
                 self._KDT_BINARY_INSTRUCTIONS[method_name],
                 args['a'],
                 args['b'],
-                args['out']
+                args['out'],
+                loc=IRLoc(node)
             )
         elif method_name in self._KDT_COMPARE_INSTRUCTIONS:
             args = self._parse_func_call_args(node, [
@@ -364,7 +367,8 @@ class ASTVisitor(ast.NodeVisitor):
                 self._KDT_COMPARE_INSTRUCTIONS[method_name],
                 args['a'],
                 args['b'],
-                args['out']
+                args['out'],
+                loc=IRLoc(node)
             )
         elif method_name == 'fma':
             args = self._parse_func_call_args(node, [
@@ -378,6 +382,7 @@ class ASTVisitor(ast.NodeVisitor):
                 args['b'],
                 args['c'],
                 args['out'],
+                loc=IRLoc(node)
             )
         elif method_name == 'matmul':
             args = self._parse_func_call_args(node, [
@@ -389,6 +394,7 @@ class ASTVisitor(ast.NodeVisitor):
                 args['a'],
                 args['b'],
                 args['out'],
+                loc=IRLoc(node)
             )
         elif method_name == 'reduce':
             # reduce(x, dim, op, out)
@@ -403,6 +409,7 @@ class ASTVisitor(ast.NodeVisitor):
                 args['dim'],
                 args['op'],
                 args['out'],
+                loc=IRLoc(node)
             )
         elif method_name == 'where':
             # where(cond, a, b, out)
@@ -416,7 +423,8 @@ class ASTVisitor(ast.NodeVisitor):
                 args['cond'],
                 args['a'],
                 args['b'],
-                args['out']
+                args['out'],
+                loc=IRLoc(node)
             )
         elif method_name == 'fill':
             # fill(x, value)
@@ -426,7 +434,8 @@ class ASTVisitor(ast.NodeVisitor):
             ])
             instr = ir.Fill(
                 args['out'],
-                args['value']
+                args['value'],
+                loc=IRLoc(node)
             )
         elif method_name == 'load':
             # load(addr, out)
@@ -436,7 +445,8 @@ class ASTVisitor(ast.NodeVisitor):
             ])
             instr = ir.Load(
                 args['src'],
-                args['dst']
+                args['dst'],
+                loc=IRLoc(node)
             )
         elif method_name == 'store':
             # store(addr, value)
@@ -446,7 +456,8 @@ class ASTVisitor(ast.NodeVisitor):
             ])
             instr = ir.Store(
                 args['src'],
-                args['dst']
+                args['dst'],
+                loc=IRLoc(node)
             )
         elif method_name == 'print':
             # print(x, msg="", print_only_if_job0=False)
@@ -458,7 +469,8 @@ class ASTVisitor(ast.NodeVisitor):
             instr = ir.Print(
                 args['x'],
                 args['msg'],
-                args['print_only_if_job0']
+                args['print_only_if_job0'],
+                loc=IRLoc(node)
             )
         else:
             raise InternalError("Unhandled KDT instruction")
@@ -527,7 +539,7 @@ class ASTVisitor(ast.NodeVisitor):
                         f"task_args['{key}'] must be an integer constant, got {type(val).__name__}",
                         node
                     )
-                return ir.ConstantExpr(ir.ConstantExprDataType.INT, val)
+                return ir.ConstantExpr(ir.ConstantExprDataType.INT, val, loc=IRLoc(node))
             elif dict_name == 'io_tensors':
                 if not isinstance(val, ir.Tile):
                     raise TypeError(
@@ -566,7 +578,7 @@ class ASTVisitor(ast.NodeVisitor):
                         "Slice step not supported",
                         t
                     )
-                start = self._resolve_expr(t.lower) if t.lower else ir.ConstantExpr(ir.ConstantExprDataType.INT, 0)
+                start = self._resolve_expr(t.lower) if t.lower else ir.ConstantExpr(ir.ConstantExprDataType.INT, 0, loc=IRLoc(t))
                 end = self._resolve_expr(t.upper) if t.upper else value.shape[old_value_dim_idx]
                 value = value.get_sliced(new_value_dim_idx, start, end)
                 new_value_dim_idx += 1
@@ -619,11 +631,11 @@ class ASTVisitor(ast.NodeVisitor):
             # Python numeric literal
             value = node.n
             if isinstance(value, int):
-                return ir.ConstantExpr(ir.ConstantExprDataType.INT, value)
+                return ir.ConstantExpr(ir.ConstantExprDataType.INT, value, loc=IRLoc(node))
             elif isinstance(value, float):
-                return ir.ConstantExpr(ir.ConstantExprDataType.FLOAT, value)
+                return ir.ConstantExpr(ir.ConstantExprDataType.FLOAT, value, loc=IRLoc(node))
             elif isinstance(value, bool):
-                return ir.ConstantExpr(ir.ConstantExprDataType.BOOL, value)
+                return ir.ConstantExpr(ir.ConstantExprDataType.BOOL, value, loc=IRLoc(node))
             else:
                 raise TypeError(f"Unsupported literal type: {type(value)}")
 
@@ -634,7 +646,7 @@ class ASTVisitor(ast.NodeVisitor):
                 raise TypeError(f"Expected scalar expression, got {node.id} (type={info.var_type})")
             if info.var_type == VarType.LOOP_VAR:
                 # Loop variable
-                return ir.LoopVarExpr(node.id)
+                return ir.LoopVarExpr(node.id, loc=IRLoc(node))
             else:
                 if info.value is None:
                     raise SymbolError(f"Scalar variable {node.id} has no value")
@@ -646,9 +658,9 @@ class ASTVisitor(ast.NodeVisitor):
             if isinstance(node.op, ast.UAdd):
                 return operand  # Unary plus
             elif isinstance(node.op, ast.USub):
-                return ir.UnaryExpr(ir.UnaryExprOp.NEG, operand)
+                return ir.UnaryExpr(ir.UnaryExprOp.NEG, operand, loc=IRLoc(node))
             elif isinstance(node.op, ast.Not):
-                return ir.UnaryExpr(ir.UnaryExprOp.NOT, operand)
+                return ir.UnaryExpr(ir.UnaryExprOp.NOT, operand, loc=IRLoc(node))
             else:
                 raise UnsupportedFeatureError(f"Unsupported unary operator: {node.op.__class__.__name__}")
 
@@ -657,7 +669,7 @@ class ASTVisitor(ast.NodeVisitor):
             left = self._resolve_expr(node.left)
             right = self._resolve_expr(node.right)
             op = self._binop_to_BinaryExprOp(node.op)
-            return ir.BinaryExpr(op, left, right)
+            return ir.BinaryExpr(op, left, right, loc=IRLoc(node))
 
         elif isinstance(node, ast.BoolOp):
             # Boolean operation (and/or)
@@ -671,7 +683,7 @@ class ASTVisitor(ast.NodeVisitor):
             # Chain the operations
             result = values[0]
             for v in values[1:]:
-                result = ir.BinaryExpr(op, result, v)
+                result = ir.BinaryExpr(op, result, v, loc=IRLoc(node))
             return result
         
         elif isinstance(node, ast.Call):
@@ -682,7 +694,7 @@ class ASTVisitor(ast.NodeVisitor):
                     # kdt.get_job_id() returns GetJobIdExpr
                     if node.args:
                         raise SyntaxError("kdt.get_job_id() takes no arguments")
-                    return ir.GetJobIdExpr()
+                    return ir.GetJobIdExpr(loc=IRLoc(node))
             # Other calls handled by visit_Call
             raise SyntaxError(f"Unsupported function call in expression: {ast.dump(node)}")
 

@@ -62,3 +62,7 @@ class UnsupportedFeatureError(CompilationError):
 class InternalError(CompilationError):
     """Internal error in the compiler"""
     pass
+
+class IRException(CompilationError):
+    """Exception raised for IR errors in the KDT judge system."""
+    pass

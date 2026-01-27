@@ -23,6 +23,7 @@ from kdt.ir.ir import (
     Shape,
     TileStorage,
     Tile,
+    IRLoc,
     # IR nodes
     IRNode,
     Instruction,
@@ -64,6 +65,7 @@ __all__ = [
     'Shape',
     'TileStorage',
     'Tile',
+    'IRLoc',
     'IRNode',
     'Instruction',
     'Unary',

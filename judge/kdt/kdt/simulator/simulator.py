@@ -7,7 +7,6 @@ Executes CompiledKernel using NumPy on CPU, handling multiple jobs sequentially.
 import numpy as np
 import torch
 from typing import Dict
-from kdt.ir import Kernel, MemorySpace, DataType
 from kdt.language.frontend import CompiledKernel
 from .execution_context import ExecutionContext
 from .execution_visitor import ExecutionVisitor
@@ -29,10 +28,11 @@ class Simulator:
             io_tensors: Dictionary mapping tensor names to PyTorch tensors
         """
         kernel_ir = compiled_kernel.kernel_ir
+        start_lineno = compiled_kernel.start_lineno
 
         # Execute each job sequentially
         for job_id in range(kernel_ir.num_jobs):
-            context = ExecutionContext(job_id)
+            context = ExecutionContext(job_id, start_lineno)
 
             for tile_storage in kernel_ir.io_tile_storage_defs:
                 tensor = io_tensors[tile_storage.name]

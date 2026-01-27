@@ -8,7 +8,7 @@ import numpy as np
 from typing import Dict, Any, Optional, Union
 from kdt.ir import *
 from kdt.ir.ir_visitor import AutoRecursiveIRVisitor
-from kdt.language.errors import InternalError
+from kdt.ir.errors import *
 from .execution_context import ExecutionContext
 
 class ExecutionVisitor(AutoRecursiveIRVisitor):
@@ -49,7 +49,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         elif node.op == UnaryExprOp.NOT:
             return not operand
         else:
-            raise ValueError(f"Unsupported unary expression operation: {node.op}")
+            raise InternalError(f"Unsupported operation: {node.op}")
 
     def visit_BinaryExpr(self, node: BinaryExpr) -> Union[int, float, bool]:
         """Evaluate binary expression."""
@@ -78,15 +78,15 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             return left % right
         elif op == BinaryExprOp.BITWISE_AND:
             if isinstance(left, float) or isinstance(right, float):
-                raise ValueError("BITWISE_AND only supports boolean or integer operands")
+                raise TypeError("BITWISE_AND only supports boolean or integer operands")
             return left & right
         elif op == BinaryExprOp.BITWISE_OR:
             if isinstance(left, float) or isinstance(right, float):
-                raise ValueError("BITWISE_OR only supports boolean or integer operands")
+                raise TypeError("BITWISE_OR only supports boolean or integer operands")
             return left | right
         elif op == BinaryExprOp.BITWISE_XOR:
             if isinstance(left, float) or isinstance(right, float):
-                raise ValueError("BITWISE_XOR only supports boolean or integer operands")
+                raise TypeError("BITWISE_XOR only supports boolean or integer operands")
             return left ^ right
         elif op == BinaryExprOp.LOGICAL_AND:
             return left and right
@@ -94,14 +94,14 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             return left or right
         elif op == BinaryExprOp.LSHIFT:
             if isinstance(left, float) or isinstance(right, float):
-                raise ValueError("LSHIFT only supports integer operands")
+                raise TypeError("LSHIFT only supports integer operands")
             return left << right
         elif op == BinaryExprOp.RSHIFT:
             if isinstance(left, float) or isinstance(right, float):
-                raise ValueError("RSHIFT only supports integer operands")
+                raise TypeError("RSHIFT only supports integer operands")
             return left >> right
         else:
-            raise ValueError(f"Unsupported binary expression operation: {op}")
+            raise InternalError(f"Unsupported binary expression operation: {op}")
 
     # ----------------------------------------------------------------------
     # Tile and TileStorage visiting (no-op for execution)
@@ -173,11 +173,18 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         out_data = self._get_tile_data(node.out)
         y_value = node.y.accept(self)
 
+        if x_data.shape != out_data.shape:
+            raise ShapeError(f"Shape mismatch in {node.op.name} operation: x shape {x_data.shape}, out shape {out_data.shape}")
+
         if node.op == UnaryOp.EXP:
             # out = y ** x
+            if y_value <= 0:
+                raise ValueError(f"Base y must be positive for exp operation, got {y_value}")
             out_data[:] = np.power(np.full_like(x_data, y_value), x_data)
         elif node.op == UnaryOp.LOG:
             # out = log_y(x) = log(x) / log(y)
+            if y_value <= 0 or y_value == 1:
+                raise ValueError(f"Base y must be positive and not equal to 1 for log operation, got {y_value}")
             out_data[:] = np.log(x_data, np.full_like(x_data, y_value))
         elif node.op == UnaryOp.POW:
             # out = x ** y
@@ -190,6 +197,9 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         a_data = self._get_tile_data(node.a)
         b_data = self._get_tile_data(node.b)
         out_data = self._get_tile_data(node.out)
+        
+        if not a_data.shape == b_data.shape == out_data.shape:
+            raise ShapeError(f"Shape mismatch in binary operation {node.op.name}: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
 
         if node.op == BinaryOp.ADD:
             out_data[:] = a_data + b_data
@@ -208,13 +218,16 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         elif node.op == BinaryOp.OR:
             out_data[:] = np.logical_or(a_data, b_data)
         else:
-            raise ValueError(f"Unsupported binary operation: {node.op}")
+            raise InternalError(f"Unsupported binary operation: {node.op}")
 
     def visit_Compare(self, node: Compare):
         """Execute comparison operation."""
         a_data = self._get_tile_data(node.a)
         b_data = self._get_tile_data(node.b)
         out_data = self._get_tile_data(node.out)
+
+        if not a_data.shape == b_data.shape == out_data.shape:
+            raise ShapeError(f"Shape mismatch in compare operation {node.op.name}: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
 
         if node.op == CompareOp.LE:
             out_data[:] = a_data < b_data
@@ -225,7 +238,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         elif node.op == CompareOp.NEQ:
             out_data[:] = a_data != b_data
         else:
-            raise ValueError(f"Unsupported compare operation: {node.op}")
+            raise InternalError(f"Unsupported compare operation: {node.op}")
 
     def visit_MatMul(self, node: MatMul):
         """Execute matrix multiplication."""
@@ -233,9 +246,12 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         b_data = self._get_tile_data(node.b)
         out_data = self._get_tile_data(node.out)
 
-        # TODO Shape Check
+        if a_data.ndim != 2 or b_data.ndim != 2 or out_data.ndim != 2:
+            raise ShapeError(f"matmul operands must be 2D matrices: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
+        
+        if a_data.shape[0] != out_data.shape[0] or b_data.shape[1] != out_data.shape[1] or a_data.shape[1] != b_data.shape[0]:
+            raise ShapeError(f"Shape mismatch in matmul operation: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
 
-        # NumPy matmul handles broadcasting
         out_data[:] = np.matmul(a_data, b_data)
 
     def visit_FMA(self, node: FMA):
@@ -245,11 +261,22 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         c_data = self._get_tile_data(node.c)
         out_data = self._get_tile_data(node.out)
 
+        if not a_data.shape == b_data.shape == c_data.shape == out_data.shape:
+            raise ShapeError(f"Shape mismatch in fma operation: a shape {a_data.shape}, b shape {b_data.shape}, c shape {c_data.shape}, out shape {out_data.shape}")
+
         out_data[:] = a_data * b_data + c_data
 
     def visit_Reduce(self, node: Reduce):
         src_data = self._get_tile_data(node.src)
         out_data = self._get_tile_data(node.out)
+
+        data_shape = src_data.shape
+        if node.dim < 0 or node.dim >= len(data_shape):
+            raise ValueError(f"Reduction dimension {node.dim} out of bounds for data shape {data_shape}")
+        
+        del data_shape[node.dim]
+        if data_shape != out_data.shape:
+            raise ShapeError(f"Shape mismatch in reduce operation: src shape {src_data.shape}, out shape {out_data.shape}, reduced dim {node.dim}")
 
         keepdims = False  # Output shape does not include reduced dimensions
         if node.op == 'sum':
@@ -269,6 +296,9 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         b_data = self._get_tile_data(node.b)
         out_data = self._get_tile_data(node.out)
 
+        if not cond_data.shape == a_data.shape == b_data.shape == out_data.shape:
+            raise ShapeError(f"Shape mismatch in where operation: cond shape {cond_data.shape}, a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
+
         out_data[:] = np.where(cond_data, a_data, b_data)
 
     def visit_Fill(self, node: Fill):
@@ -278,11 +308,19 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
     def visit_Load(self, node: Load):
         src_data = self._get_tile_data(node.src, MemorySpace.GLOBAL)
         dst_data = self._get_tile_data(node.dst)
+
+        if src_data.shape != dst_data.shape:
+            raise ShapeError(f"Shape mismatch in load operation: src shape {src_data.shape}, dst shape {dst_data.shape}")
+
         dst_data[:] = src_data
 
     def visit_Store(self, node: Store):
         src_data = self._get_tile_data(node.src)
         dst_data = self._get_tile_data(node.dst, MemorySpace.GLOBAL)
+
+        if src_data.shape != dst_data.shape:
+            raise ShapeError(f"Shape mismatch in store operation: src shape {src_data.shape}, dst shape {dst_data.shape}")
+
         dst_data[:] = src_data
 
     def visit_Print(self, node: Print):

@@ -16,8 +16,9 @@ class ExecutionContext:
         spm_storage: Dictionary mapping SPM TileStorage objects to their NumPy arrays
     """
 
-    def __init__(self, job_id: int):
+    def __init__(self, job_id: int, start_lineno: int):
         self.job_id = job_id
+        self.start_lineno = start_lineno
         self.loop_vars: Dict[str, int] = {}
         self.global_storage: Dict[TileStorage, np.ndarray] = {}
         self.spm_storage: Dict[TileStorage, np.ndarray] = {}
