@@ -65,8 +65,6 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         elif op == BinaryExprOp.MUL:
             return left * right
         elif op == BinaryExprOp.FLOOR_DIV:
-            if not isinstance(right, int):
-                raise ValueError("FLOOR_DIV only supports integer operands")
             if right == 0:
                 raise ValueError("Division by zero in FLOOR_DIV")
             return left // right
@@ -75,8 +73,6 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 raise ValueError("Division by zero in DIV")
             return left / right
         elif op == BinaryExprOp.MOD:
-            if not isinstance(left, int) or not isinstance(right, int):
-                raise ValueError("MOD only supports integer operands")
             if right == 0:
                 raise ValueError("Division by zero in MOD")
             return left % right

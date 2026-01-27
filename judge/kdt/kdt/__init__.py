@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 _empty_tile = Tile(None, None) if TYPE_CHECKING else None   # type: ignore
 
 # Memory allocation
-def alloc_spm(shape: Tuple[int, ...], dtype: str="float32", init_value: Union[str, int, bool]=0) -> Tile:
+def alloc_spm(shape: Tuple[int, ...], dtype: str="float32", name: str="", init_value: Union[str, int, bool]=0) -> Tile:
     _raise_outside_kernel("alloc_spm")
     return _empty_tile
 
@@ -147,7 +147,6 @@ __all__ = [
     # Meta operations
     'get_job_id',
     # Shape operations
-    'view_as',
     'broadcast_to',
     'slice',
     'transpose',
