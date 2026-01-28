@@ -310,7 +310,7 @@ kdt.matmul(a: Tile, b: Tile, out: Tile)
 #### `kdt.reduce`
 
 ```python
-kdt.reduce(x: Tile, dim: tuple[int, ...] | int, op: str, out: Tile)
+kdt.reduce(x: Tile, dim: int, op: str, out: Tile)
 ```
 
 对数据块 `x` 在指定的 `dim` 维度上进行归约（reduce）操作，归约操作由参数 `op` 指定，可以是以下几种：
@@ -381,6 +381,8 @@ kdt.fill(x: Tile, value: float | bool)
 ```python
 kdt.load(src: Tile, dst: Tile)
 ```
+
+TODO: 解释 out-of-bound 的行为，并在 simulator 里面实现
 
 将显存上的数据块 `src` 搬运到 SPM 上的数据块 `dst` 中。
 
