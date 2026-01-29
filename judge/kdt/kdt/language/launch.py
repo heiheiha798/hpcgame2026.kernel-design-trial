@@ -7,12 +7,13 @@ import torch
 
 from kdt.language.errors import CompilationError
 from kdt.language.frontend import CompiledKernel, IOTensorMeta
-from kdt.simulator import Simulator
+from kdt.simulator import Simulator, TPUSpec
 
 def launch_kernel(
     kernel_func: CompiledKernel,
-    io_tensors: Dict[str, torch.Tensor]
-) -> None:
+    io_tensors: Dict[str, torch.Tensor],
+    tpu_spec: TPUSpec
+) -> int:
     """
     Launch a KDT-DSL kernel.
 
@@ -22,7 +23,7 @@ def launch_kernel(
         io_tensors: Dictionary mapping tensor names to PyTorch tensors
 
     Returns:
-        None (results are written to output_tensors)
+        int: Number of cycles taken to execute the kernel
     """
     # Check that kernel_func is a CompiledKenrel
     if not isinstance(kernel_func, CompiledKernel):
@@ -50,4 +51,6 @@ def launch_kernel(
             raise ValueError(f"IO tensor '{name}' provided but not expected by kernel")
 
     # Execute kernel using NumPy simulator
-    Simulator.simulate(kernel_func, io_tensors)
+    num_cycles = Simulator.simulate(kernel_func, io_tensors, tpu_spec)
+    
+    return num_cycles

@@ -11,6 +11,7 @@ from functools import wraps
 from kdt.language import kernel, launch_kernel
 from kdt.ir import Tile
 from kdt import utils
+from kdt.simulator import TPUSpec
 import kdt
 
 # ----------------------------------------------------------------------

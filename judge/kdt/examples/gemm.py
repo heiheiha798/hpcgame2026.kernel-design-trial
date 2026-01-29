@@ -54,11 +54,15 @@ def test_matmul():
 
     compiled_kernel = matmul_kernel.compile(task_args, io_tensors)
     compiled_kernel.print_ir()
-    kdt.launch_kernel(compiled_kernel, io_tensors)
+    tpu_spec = kdt.TPUSpec(num_sms=1, load_store_latency=100)
+    num_cycles = kdt.launch_kernel(compiled_kernel, io_tensors, tpu_spec)
 
     C_ref = torch.matmul(A, B)
     assert kdt.utils.check_is_allclose("matmul_output", C, C_ref, abs_tol=1e-5, rel_tol=1e-3)
     print("Matrix multiplication test passed!")
+
+    ops_per_cycle = M*N*K / num_cycles
+    print(f"Matrix multiplication performance: {ops_per_cycle:.2f} ops/cycle ({ops_per_cycle/tpu_spec.mxm_trpt*100.0:3.2f}% of peak)")
 
 if __name__ == '__main__':
     torch.random.manual_seed(0)

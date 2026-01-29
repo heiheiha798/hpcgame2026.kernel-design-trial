@@ -4,12 +4,21 @@ Execution visitor for KDT-DSL IR.
 Visits IR nodes and executes them using NumPy operations.
 """
 
+import dataclasses
+import math
+from typing import Dict, Any, Optional, Union, List, Tuple, Callable
 import numpy as np
-from typing import Dict, Any, Optional, Union
 from kdt.ir import *
 from kdt.ir.ir_visitor import AutoRecursiveIRVisitor
 from kdt.ir.errors import *
 from .execution_context import ExecutionContext
+from .tpu_spec import TPUSpec
+
+@dataclasses.dataclass
+class GetTileDataRequest:
+    tile: Tile
+    is_output: bool = False
+    memory_space: MemorySpace = MemorySpace.SPM
 
 class ExecutionVisitor(AutoRecursiveIRVisitor):
     """
@@ -22,10 +31,16 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         context: ExecutionContext for current job
     """
 
-    def __init__(self, context: ExecutionContext):
+    def __init__(self, context: ExecutionContext, tpu_spec: TPUSpec):
         super().__init__()
         self.context = context
+        self.tpu_spec = tpu_spec
+        self.last_instr_finish_cycle = 0
 
+    def get_cycle_usage(self) -> int:
+        """Get total cycle usage of the executed job."""
+        return self.last_instr_finish_cycle
+    
     # ----------------------------------------------------------------------
     # Expression evaluation
     # ----------------------------------------------------------------------
@@ -119,40 +134,97 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
     # Helper methods for tile data access
     # ----------------------------------------------------------------------
 
-    def _get_tile_data(self, tile: Tile, memory_space: MemorySpace = MemorySpace.SPM) -> np.ndarray:
+    def _get_tile_data_and_issuable_cycle_and_update_release_cycle(self, requests: List[GetTileDataRequest], instr_latency_calculator: Callable, update_isu_issue_cycle: bool = True) -> Tuple[List[np.ndarray], int]:
         """
-        Get NumPy array view for a tile with strided access.
+        This function:
+        - Get tile data arrays
+        - Get the earliest issuable cycle of the current instruction, according to write_release_time and read_release_time of involved tiles
+        - Update the read_release_time and write_release_time of involved tiles after the instruction is issued
+        - Update self.context.nxt_isu_issue_cycle (if `update_isu_issue_cycle` is True)
+        - Update self.last_instr_finish_cycle
+
+        `instr_latency_calculator` should be a callable that takes a list of all data chunks and returns the instruction execution time in cycles.
+        """
+        resolved_chunks = []    # (data_chunk, write_release_time_chunk, read_release_time_chunk) of every request
+        latest_cycle_constraints = [
+            self.context.get_nxt_isu_issue_cycle()
+        ]
+
+        for request in requests:
+            tile = request.tile
+            memory_space = request.memory_space
+
+            if memory_space == MemorySpace.GLOBAL:
+                storage_state = self.context.get_global_array(tile.storage)
+            else:
+                storage_state = self.context.get_spm_array(tile.storage)
+
+            # Evaluate shape dimensions to integers
+            shape = []
+            for dim_expr in tile.shape.dims:
+                dim_val = dim_expr.accept(self)
+                if not isinstance(dim_val, int):
+                    raise TypeError(f"Shape dimension must be integer, got {type(dim_val)}")
+                shape.append(dim_val)
+
+            # Evaluate start index
+            base_array = storage_state.array
+            start_offset = tile.start_index.accept(self)
+            if not isinstance(start_offset, int):
+                raise TypeError(f"Start index must be integer, got {type(start_offset)}")
+
+            data_chunk = self._get_chunk(base_array, shape, tile.strides, start_offset)
+            write_release_time_chunk = self._get_chunk(storage_state.write_release_time, shape, tile.strides, start_offset)
+            read_release_time_chunk = self._get_chunk(storage_state.read_release_time, shape, tile.strides, start_offset)
+            resolved_chunks.append((data_chunk, write_release_time_chunk, read_release_time_chunk))
+
+            # Get issue cycle
+            latest_cycle_constraints.append(np.max(write_release_time_chunk))   # 不论是读取还是写入，都需要等待上一次写入完成，防止 WAR 和 WAW 冲突
+            if request.is_output:
+                # 需要等待上一次读取完成，防止 RAW 冲突
+                latest_cycle_constraints.append(np.max(read_release_time_chunk))
+            
+        issue_cycle = int(max(latest_cycle_constraints))
+        data_chunks = [x for (x, _, _) in resolved_chunks]
+
+        # Update release times
+        instr_exec_time = instr_latency_calculator(data_chunks)
+        finish_cycle = issue_cycle + instr_exec_time
+        for (data_chunk, write_release_time_chunk, read_release_time_chunk), request in zip(resolved_chunks, requests):
+            if request.is_output:
+                # Output tile: update write_release_time
+                write_release_time_chunk[:] = finish_cycle
+            else:
+                # Input tile: update read_release_time
+                read_release_time_chunk[:] = finish_cycle
+
+        # Update ISU next issue cycle
+        if update_isu_issue_cycle:
+            self.context.advance_nxt_isu_issue_cycle()
+
+        # Update self.last_instr_finish_cycle
+        self.last_instr_finish_cycle = max(self.last_instr_finish_cycle, finish_cycle)
+
+        return (data_chunks, issue_cycle)
+
+    def _get_chunk(self, base_array: np.ndarray, shape: List[int], strides: List[int], start_offset: int) -> np.ndarray:
+        """
+        Get NumPy array view for a base_array with given shape and start offset.
 
         Args:
-            tile: Tile to get data for
+            base_array: Base NumPy array, acquired from self.context.get_XXX_array().array
+            shape: List of shape dimensions, evaluated
+            strides: List of strides in elements
+            start_offset: Start index offset in elements, evaluated
 
         Returns:
             NumPy array view with appropriate shape and strides
         """
-        storage = tile.storage
-        if storage.space != memory_space:
-            raise ValueError(f"Tile storage memory space mismatch: expected {memory_space}, got {storage.space}")
-        
-        base_array = self.context.get_global_array(storage) if storage.space == MemorySpace.GLOBAL else self.context.get_spm_array(storage)
-
-        # Evaluate shape dimensions to integers
-        shape = []
-        for dim_expr in tile.shape.dims:
-            dim_val = dim_expr.accept(self)
-            if not isinstance(dim_val, int):
-                raise TypeError(f"Shape dimension must be integer, got {type(dim_val)}")
-            shape.append(dim_val)
-
-        # Evaluate start index
-        start_offset = tile.start_index.accept(self)
-        if not isinstance(start_offset, int):
-            raise TypeError(f"Start index must be integer, got {type(start_offset)}")
-
         # Convert strides from elements to bytes
         item_size = base_array.itemsize
-        strides_bytes = [s * item_size for s in tile.strides]
+        strides_bytes = [s * item_size for s in strides]
 
-        # Create strided view with offset using np.ndarray constructor
+        # Create strided view with offset
         offset_bytes = start_offset * item_size
         view = np.ndarray(
             shape=shape,
@@ -169,8 +241,13 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
 
     def visit_Unary(self, node: Unary):
         """Execute unary operation: exp, log, pow."""
-        x_data = self._get_tile_data(node.x)
-        out_data = self._get_tile_data(node.out)
+        [x_data, out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.x),
+                GetTileDataRequest(node.out, is_output=True),
+            ],
+            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt)
+        )
         y_value = node.y.accept(self)
 
         if x_data.shape != out_data.shape:
@@ -194,9 +271,14 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
 
     def visit_Binary(self, node: Binary):
         """Execute binary elementwise operation."""
-        a_data = self._get_tile_data(node.a)
-        b_data = self._get_tile_data(node.b)
-        out_data = self._get_tile_data(node.out)
+        [a_data, b_data, out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.a),
+                GetTileDataRequest(node.b),
+                GetTileDataRequest(node.out, is_output=True),
+            ],
+            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt)
+        )
         
         if not a_data.shape == b_data.shape == out_data.shape:
             raise ShapeError(f"Shape mismatch in binary operation {node.op.name}: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
@@ -222,9 +304,14 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
 
     def visit_Compare(self, node: Compare):
         """Execute comparison operation."""
-        a_data = self._get_tile_data(node.a)
-        b_data = self._get_tile_data(node.b)
-        out_data = self._get_tile_data(node.out)
+        [a_data, b_data, out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.a),
+                GetTileDataRequest(node.b),
+                GetTileDataRequest(node.out, is_output=True),
+            ],
+            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt)
+        )
 
         if not a_data.shape == b_data.shape == out_data.shape:
             raise ShapeError(f"Shape mismatch in compare operation {node.op.name}: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
@@ -242,9 +329,14 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
 
     def visit_MatMul(self, node: MatMul):
         """Execute matrix multiplication."""
-        a_data = self._get_tile_data(node.a)
-        b_data = self._get_tile_data(node.b)
-        out_data = self._get_tile_data(node.out)
+        [a_data, b_data, out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.a),
+                GetTileDataRequest(node.b),
+                GetTileDataRequest(node.out, is_output=True),
+            ],
+            lambda chunks: math.ceil(chunks[0].shape[0]*chunks[0].shape[1]*chunks[1].shape[1] / self.tpu_spec.mxm_trpt)
+        )
 
         if a_data.ndim != 2 or b_data.ndim != 2 or out_data.ndim != 2:
             raise ShapeError(f"matmul operands must be 2D matrices: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
@@ -256,10 +348,15 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
 
     def visit_FMA(self, node: FMA):
         """Execute fused multiply-add: out = a * b + c."""
-        a_data = self._get_tile_data(node.a)
-        b_data = self._get_tile_data(node.b)
-        c_data = self._get_tile_data(node.c)
-        out_data = self._get_tile_data(node.out)
+        [a_data, b_data, c_data, out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.a),
+                GetTileDataRequest(node.b),
+                GetTileDataRequest(node.c),
+                GetTileDataRequest(node.out, is_output=True),
+            ],
+            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt)
+        )
 
         if not a_data.shape == b_data.shape == c_data.shape == out_data.shape:
             raise ShapeError(f"Shape mismatch in fma operation: a shape {a_data.shape}, b shape {b_data.shape}, c shape {c_data.shape}, out shape {out_data.shape}")
@@ -267,8 +364,13 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         out_data[:] = a_data * b_data + c_data
 
     def visit_Reduce(self, node: Reduce):
-        src_data = self._get_tile_data(node.src)
-        out_data = self._get_tile_data(node.out)
+        [src_data, out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.src),
+                GetTileDataRequest(node.out, is_output=True),
+            ],
+            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt)
+        )
 
         data_shape = src_data.shape
         if node.dim < 0 or node.dim >= len(data_shape):
@@ -291,10 +393,16 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         out_data[:] = reduced
 
     def visit_Where(self, node: Where):
-        cond_data = self._get_tile_data(node.cond)
-        a_data = self._get_tile_data(node.a)
-        b_data = self._get_tile_data(node.b)
-        out_data = self._get_tile_data(node.out)
+        [cond_data, a_data, b_data, out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.cond),
+                GetTileDataRequest(node.a),
+                GetTileDataRequest(node.b),
+                GetTileDataRequest(node.out, is_output=True),
+            ],
+            lambda x: 0,
+            False
+        )
 
         if not cond_data.shape == a_data.shape == b_data.shape == out_data.shape:
             raise ShapeError(f"Shape mismatch in where operation: cond shape {cond_data.shape}, a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
@@ -302,12 +410,23 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         out_data[:] = np.where(cond_data, a_data, b_data)
 
     def visit_Fill(self, node: Fill):
-        out_data = self._get_tile_data(node.out)
+        [out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.out, is_output=True),
+            ],
+            lambda x: 0,
+            False
+        )
         out_data[:] = node.value
 
     def visit_Load(self, node: Load):
-        src_data = self._get_tile_data(node.src, MemorySpace.GLOBAL)
-        dst_data = self._get_tile_data(node.dst)
+        [src_data, dst_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.src, memory_space=MemorySpace.GLOBAL),
+                GetTileDataRequest(node.dst, is_output=True, memory_space=MemorySpace.SPM),
+            ],
+            lambda x: self.tpu_spec.load_store_latency
+        )
 
         if src_data.shape != dst_data.shape:
             raise ShapeError(f"Shape mismatch in load operation: src shape {src_data.shape}, dst shape {dst_data.shape}")
@@ -315,8 +434,13 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         dst_data[:] = src_data
 
     def visit_Store(self, node: Store):
-        src_data = self._get_tile_data(node.src)
-        dst_data = self._get_tile_data(node.dst, MemorySpace.GLOBAL)
+        [src_data, dst_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.src, memory_space=MemorySpace.SPM),
+                GetTileDataRequest(node.dst, is_output=True, memory_space=MemorySpace.GLOBAL),
+            ],
+            lambda x: self.tpu_spec.load_store_latency
+        )
 
         if src_data.shape != dst_data.shape:
             raise ShapeError(f"Shape mismatch in store operation: src shape {src_data.shape}, dst shape {dst_data.shape}")
@@ -326,7 +450,13 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
     def visit_Print(self, node: Print):
         if node.print_only_if_job0 and self.context.job_id != 0:
             return
-        tile_data = self._get_tile_data(node.tile)
+        [tile_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.tile),
+            ],
+            lambda x: 0,
+            False
+        )
         print(f"[Job {self.context.job_id}] {node.msg}: {tile_data}")
 
     def visit_Block(self, node: Block):
