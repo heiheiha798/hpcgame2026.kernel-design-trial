@@ -294,13 +294,16 @@ class ASTVisitor(ast.NodeVisitor):
                 FuncArg("x", InterpretOptions.TILE),
                 FuncArg("dim", InterpretOptions.CONST_INT)
             ])
-            # TODO Boundary checking for every KDT-DSL op (like we should check the range of `dim` here)
+            if args['dim'] < 0 or args['dim'] >= len(args['x'].shape.dims):
+                raise IndexError(f"squeeze dim {args['dim']} out of range for tile with {len(args['x'].shape.dims)} dim(s)", node)
             return args['x'].get_squeezed(args['dim'])
         elif method_name == 'unsqueeze':
             args = self._parse_func_call_args(node, [
                 FuncArg("x", InterpretOptions.TILE),
                 FuncArg("dim", InterpretOptions.CONST_INT)
             ])
+            if args['dim'] < 0 or args['dim'] > len(args['x'].shape.dims):
+                raise IndexError(f"unsqueeze dim {args['dim']} out of range for tile with {len(args['x'].shape.dims)} dim(s)", node)
             return args['x'].get_unsqueezed(args['dim'])
         elif method_name == 'broadcast_to':
             args = self._parse_func_call_args(node, [
@@ -308,6 +311,8 @@ class ASTVisitor(ast.NodeVisitor):
                 FuncArg("dim", InterpretOptions.CONST_INT),
                 FuncArg("new_size", InterpretOptions.EXPR)
             ])
+            if args['dim'] < 0 or args['dim'] >= len(args['x'].shape.dims):
+                raise IndexError(f"broadcast_to dim {args['dim']} out of range for tile with {len(args['x'].shape.dims)} dim(s)", node)
             return args['x'].get_broadcasted(args['dim'], args['new_size'])
         elif method_name == 'transpose':
             args = self._parse_func_call_args(node, [
@@ -315,6 +320,10 @@ class ASTVisitor(ast.NodeVisitor):
                 FuncArg("dim1", InterpretOptions.CONST_INT),
                 FuncArg("dim2", InterpretOptions.CONST_INT)
             ])
+            if args['dim1'] < 0 or args['dim1'] >= len(args['x'].shape.dims):
+                raise IndexError(f"transpose dim1 {args['dim1']} out of range for tile with {len(args['x'].shape.dims)} dim(s)", node)
+            if args['dim2'] < 0 or args['dim2'] >= len(args['x'].shape.dims):
+                raise IndexError(f"transpose dim2 {args['dim2']} out of range for tile with {len(args['x'].shape.dims)} dim(s)", node)
             return args['x'].get_transposed(args['dim1'], args['dim2'])
         elif method_name == 'slice':
             args = self._parse_func_call_args(node, [
@@ -323,6 +332,8 @@ class ASTVisitor(ast.NodeVisitor):
                 FuncArg("start", InterpretOptions.EXPR),
                 FuncArg("end", InterpretOptions.EXPR)
             ])
+            if args['dim'] < 0 or args['dim'] >= len(args['x'].shape.dims):
+                raise IndexError(f"slice dim {args['dim']} out of range for tile with {len(args['x'].shape.dims)} dim(s)", node)
             return args['x'].get_sliced(args['dim'], args['start'], args['end'])
         else:
             raise InternalError(f"Shape operation {method_name} not yet implemented")

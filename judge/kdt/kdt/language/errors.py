@@ -34,6 +34,9 @@ class ShapeError(CompilationError):
     """Shape error during compilation."""
     pass
 
+class IndexError(CompilationError):
+    """Internal error in the compiler"""
+    pass
 
 class SemanticError(CompilationError):
     """Semantic error (e.g., alloc_spm in loop)."""
