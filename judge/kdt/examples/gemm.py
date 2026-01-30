@@ -62,7 +62,7 @@ def test_matmul():
     print("Matrix multiplication test passed!")
 
     ops_per_cycle = M*N*K / num_cycles
-    print(f"Matrix multiplication performance: {ops_per_cycle:.2f} ops/cycle ({ops_per_cycle/tpu_spec.mxm_trpt*100.0:3.2f}% of peak)")
+    print(f"Matrix multiplication performance: {num_cycles} cycles, {ops_per_cycle:.2f} ops/cycle ({ops_per_cycle/tpu_spec.mxm_trpt*100.0:3.2f}% of peak)")
 
 if __name__ == '__main__':
     torch.random.manual_seed(0)
