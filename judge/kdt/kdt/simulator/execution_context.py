@@ -7,6 +7,7 @@ import enum
 import dataclasses
 import numpy as np
 from kdt.ir import TileStorage, Tile, MemorySpace, DataType
+import math
 
 class TileStorageState:
     """
@@ -43,6 +44,7 @@ class ExecutionContext:
         self.loop_vars: Dict[str, int] = {}
         self.global_storage: Dict[TileStorage, TileStorageState] = {}
         self.spm_storage: Dict[TileStorage, TileStorageState] = {}
+        self.allocated_spm_size = 0 # Track the allocated size in SPM (in bytes)
         self.nxt_isu_issue_cycle = 1
 
     def allocate_global_storage(self, storage: TileStorage, array: np.ndarray):
@@ -60,10 +62,14 @@ class ExecutionContext:
         if storage.space != MemorySpace.SPM:
             raise ValueError(f"Cannot allocate SPM storage for non-SPM tile: {storage}")
 
+        size = np.prod(storage.shape)
+
         if storage.dtype == DataType.FLOAT32:
             dtype = np.float32
+            self.allocated_spm_size += size * 4
         elif storage.dtype == DataType.BOOL:
             dtype = np.bool_
+            self.allocated_spm_size += math.ceil(size / 8)
         else:
             raise ValueError(f"Unsupported dtype: {storage.dtype}")
 

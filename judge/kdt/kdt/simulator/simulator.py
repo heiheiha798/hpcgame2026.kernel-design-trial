@@ -47,6 +47,9 @@ class Simulator:
             for tile_storage in kernel_ir.spm_tile_storage_defs:
                 context.allocate_spm_storage(tile_storage)
 
+            if context.allocated_spm_size > tpu_spec.spm_size:
+                raise RuntimeError(f"SPM size exceeded: job id {job_id}, allocated {context.allocated_spm_size} bytes, but SPM size is {tpu_spec.spm_size} bytes.")
+
             visitor = ExecutionVisitor(context, tpu_spec)
             kernel_ir.accept(visitor)
 
