@@ -165,6 +165,8 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 dim_val = dim_expr.accept(self)
                 if not isinstance(dim_val, int):
                     raise TypeError(f"Shape dimension must be integer, got {type(dim_val)}")
+                if dim_val < 0:
+                    raise ValueError(f"Shape dimension must be non-negative, got {dim_val}")
                 shape.append(dim_val)
 
             # Evaluate start index
@@ -172,6 +174,8 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             start_offset = tile.start_index.accept(self)
             if not isinstance(start_offset, int):
                 raise TypeError(f"Start index must be integer, got {type(start_offset)}")
+            if start_offset < 0 or start_offset + np.prod(shape) > base_array.size:
+                raise ValueError(f"Start index {start_offset} with shape {shape} out of bounds for storage with size {base_array.size}")
 
             data_chunk = self._get_chunk(base_array, shape, tile.strides, start_offset)
             write_release_time_chunk = self._get_chunk(storage_state.write_release_time, shape, tile.strides, start_offset)
@@ -179,10 +183,10 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             resolved_chunks.append((data_chunk, write_release_time_chunk, read_release_time_chunk))
 
             # Get issue cycle
-            latest_cycle_constraints.append(np.max(write_release_time_chunk))   # 不论是读取还是写入，都需要等待上一次写入完成，防止 WAR 和 WAW 冲突
+            latest_cycle_constraints.append(np.max(write_release_time_chunk, initial=0))   # 不论是读取还是写入，都需要等待上一次写入完成，防止 WAR 和 WAW 冲突
             if request.is_output:
                 # 需要等待上一次读取完成，防止 RAW 冲突
-                latest_cycle_constraints.append(np.max(read_release_time_chunk))
+                latest_cycle_constraints.append(np.max(read_release_time_chunk, initial=0))
             
         issue_cycle = int(max(latest_cycle_constraints))
         data_chunks = [x for (x, _, _) in resolved_chunks]
@@ -193,10 +197,10 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         for (data_chunk, write_release_time_chunk, read_release_time_chunk), request in zip(resolved_chunks, requests):
             if request.is_output:
                 # Output tile: update write_release_time
-                write_release_time_chunk[:] = finish_cycle
+                write_release_time_chunk[...] = finish_cycle
             else:
                 # Input tile: update read_release_time
-                read_release_time_chunk[:] = finish_cycle
+                read_release_time_chunk[...] = finish_cycle
 
         # Update ISU next issue cycle
         if update_isu_issue_cycle:
@@ -257,15 +261,15 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             # out = y ** x
             if y_value <= 0:
                 raise ValueError(f"Base y must be positive for exp operation, got {y_value}")
-            out_data[:] = np.power(np.full_like(x_data, y_value), x_data)
+            out_data[...] = np.power(np.full_like(x_data, y_value), x_data)
         elif node.op == UnaryOp.LOG:
             # out = log_y(x) = log(x) / log(y)
             if y_value <= 0 or y_value == 1:
                 raise ValueError(f"Base y must be positive and not equal to 1 for log operation, got {y_value}")
-            out_data[:] = np.log(x_data, np.full_like(x_data, y_value))
+            out_data[...] = np.log(x_data, np.full_like(x_data, y_value))
         elif node.op == UnaryOp.POW:
             # out = x ** y
-            out_data[:] = np.power(x_data, np.full_like(x_data, y_value))
+            out_data[...] = np.power(x_data, np.full_like(x_data, y_value))
         else:
             raise InternalError(f"Unsupported unary operation: {node.op}")
 
@@ -284,21 +288,21 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             raise ShapeError(f"Shape mismatch in binary operation {node.op.name}: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
 
         if node.op == BinaryOp.ADD:
-            out_data[:] = a_data + b_data
+            out_data[...] = a_data + b_data
         elif node.op == BinaryOp.SUB:
-            out_data[:] = a_data - b_data
+            out_data[...] = a_data - b_data
         elif node.op == BinaryOp.MUL:
-            out_data[:] = a_data * b_data
+            out_data[...] = a_data * b_data
         elif node.op == BinaryOp.DIV:
-            out_data[:] = a_data / b_data
+            out_data[...] = a_data / b_data
         elif node.op == BinaryOp.MAX:
-            out_data[:] = np.maximum(a_data, b_data)
+            out_data[...] = np.maximum(a_data, b_data)
         elif node.op == BinaryOp.MIN:
-            out_data[:] = np.minimum(a_data, b_data)
+            out_data[...] = np.minimum(a_data, b_data)
         elif node.op == BinaryOp.AND:
-            out_data[:] = np.logical_and(a_data, b_data)
+            out_data[...] = np.logical_and(a_data, b_data)
         elif node.op == BinaryOp.OR:
-            out_data[:] = np.logical_or(a_data, b_data)
+            out_data[...] = np.logical_or(a_data, b_data)
         else:
             raise InternalError(f"Unsupported binary operation: {node.op}")
 
@@ -317,13 +321,13 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             raise ShapeError(f"Shape mismatch in compare operation {node.op.name}: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
 
         if node.op == CompareOp.LE:
-            out_data[:] = a_data < b_data
+            out_data[...] = a_data < b_data
         elif node.op == CompareOp.LEQ:
-            out_data[:] = a_data <= b_data
+            out_data[...] = a_data <= b_data
         elif node.op == CompareOp.EQ:
-            out_data[:] = a_data == b_data
+            out_data[...] = a_data == b_data
         elif node.op == CompareOp.NEQ:
-            out_data[:] = a_data != b_data
+            out_data[...] = a_data != b_data
         else:
             raise InternalError(f"Unsupported compare operation: {node.op}")
 
@@ -344,7 +348,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         if a_data.shape[0] != out_data.shape[0] or b_data.shape[1] != out_data.shape[1] or a_data.shape[1] != b_data.shape[0]:
             raise ShapeError(f"Shape mismatch in matmul operation: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
 
-        out_data[:] = np.matmul(a_data, b_data)
+        out_data[...] = np.matmul(a_data, b_data)
 
     def visit_FMA(self, node: FMA):
         """Execute fused multiply-add: out = a * b + c."""
@@ -361,7 +365,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         if not a_data.shape == b_data.shape == c_data.shape == out_data.shape:
             raise ShapeError(f"Shape mismatch in fma operation: a shape {a_data.shape}, b shape {b_data.shape}, c shape {c_data.shape}, out shape {out_data.shape}")
 
-        out_data[:] = a_data * b_data + c_data
+        out_data[...] = a_data * b_data + c_data
 
     def visit_Reduce(self, node: Reduce):
         [src_data, out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
@@ -390,7 +394,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         else:
             raise InternalError(f"Unsupported reduction operation: {node.op}")
 
-        out_data[:] = reduced
+        out_data[...] = reduced
 
     def visit_Where(self, node: Where):
         [cond_data, a_data, b_data, out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
@@ -407,7 +411,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         if not cond_data.shape == a_data.shape == b_data.shape == out_data.shape:
             raise ShapeError(f"Shape mismatch in where operation: cond shape {cond_data.shape}, a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
 
-        out_data[:] = np.where(cond_data, a_data, b_data)
+        out_data[...] = np.where(cond_data, a_data, b_data)
 
     def visit_Fill(self, node: Fill):
         [out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
@@ -417,7 +421,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             lambda x: 0,
             False
         )
-        out_data[:] = node.value
+        out_data[...] = node.value
 
     def visit_Load(self, node: Load):
         [src_data, dst_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
@@ -431,7 +435,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         if src_data.shape != dst_data.shape:
             raise ShapeError(f"Shape mismatch in load operation: src shape {src_data.shape}, dst shape {dst_data.shape}")
 
-        dst_data[:] = src_data
+        dst_data[...] = src_data
 
     def visit_Store(self, node: Store):
         [src_data, dst_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
@@ -445,7 +449,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         if src_data.shape != dst_data.shape:
             raise ShapeError(f"Shape mismatch in store operation: src shape {src_data.shape}, dst shape {dst_data.shape}")
 
-        dst_data[:] = src_data
+        dst_data[...] = src_data
 
     def visit_Print(self, node: Print):
         if node.print_only_if_job0 and self.context.job_id != 0:
