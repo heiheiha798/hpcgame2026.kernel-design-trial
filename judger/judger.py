@@ -8,6 +8,7 @@ import os
 from task1 import test_task1
 from task2 import test_task2
 from task3 import test_task3
+from task4 import test_task4
 
 @dataclasses.dataclass
 class TaskSpec:
@@ -16,9 +17,10 @@ class TaskSpec:
     num_testcases: int
 
 all_tasks = [
-    TaskSpec('task1', test_task1, 2),
-    TaskSpec('task2', test_task2, 2),
-    TaskSpec('task3', test_task3, 2),
+    TaskSpec('vector add', test_task1, 2),
+    TaskSpec('matmul', test_task2, 2),
+    TaskSpec('matmul w/ fine grain scale', test_task3, 2),
+    TaskSpec('flash attention', test_task4, 4),
 ]
 
 def main(args: argparse.Namespace):

@@ -100,3 +100,5 @@ for k in range(0, K//BLOCK_K):
 简单的实现见 `solution/task3/naive-impl2.py`。
 
 完全 pipelined 的实现见 `solution/task3/fully-pipelined-impl2.py`。
+
+## 任务 4：Flash Attention

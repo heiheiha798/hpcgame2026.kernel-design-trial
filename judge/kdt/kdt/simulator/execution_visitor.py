@@ -431,7 +431,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         if node.dim < 0 or node.dim >= len(data_shape):
             raise ValueError(f"Reduction dimension {node.dim} out of bounds for data shape {data_shape}")
         
-        del data_shape[node.dim]
+        data_shape = data_shape[:node.dim] + data_shape[node.dim+1:]
         if data_shape != out_data.shape:
             raise ShapeError(f"Shape mismatch in reduce operation: src shape {src_data.shape}, out shape {out_data.shape}, reduced dim {node.dim}")
 

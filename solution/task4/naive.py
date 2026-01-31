@@ -1,0 +1,66 @@
+from typing import Dict
+
+import kdt
+import torch
+
+def calculate_num_jobs_matmul(task_args: Dict[str, int]):
+    S_qo = task_args['S_qo']
+    BLOCK_Q = 128
+    return S_qo // BLOCK_Q
+    
+@kdt.kernel(num_jobs_calculator=calculate_num_jobs_matmul)
+def flash_attention_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
+    S_qo = task_args['S_qo']
+    S_kv = task_args['S_kv']
+    D = task_args['D']
+    BLOCK_Q = 128
+    BLOCK_KV = 128
+
+    job_id = kdt.get_job_id()
+    q_start = job_id * BLOCK_Q
+    q_end = (job_id+1) * BLOCK_Q
+
+    Q_tile = kdt.alloc_spm((BLOCK_Q, D))
+    O_tile = kdt.alloc_spm((BLOCK_Q, D))
+
+    K_tile = kdt.alloc_spm((BLOCK_KV, D))
+    V_tile = kdt.alloc_spm((BLOCK_KV, D))
+
+    cur_score_tile = kdt.alloc_spm((BLOCK_Q, BLOCK_KV))
+    new_row_max_tile = kdt.alloc_spm((BLOCK_Q, ))
+    row_max_tile = kdt.alloc_spm((BLOCK_Q, ))
+    row_sum_tile = kdt.alloc_spm((BLOCK_Q, ))
+    cur_row_sum_tile = kdt.alloc_spm((BLOCK_Q, ))
+    scale_for_old_tile = kdt.alloc_spm((BLOCK_Q, ))
+
+    kdt.fill(row_max_tile, -100000000)
+
+    kdt.load(io_tensors['Q'][q_start: q_end], Q_tile)
+
+    for k in range(0, S_kv//BLOCK_KV):
+        kdt.load(io_tensors['K'][k*BLOCK_KV: (k+1)*BLOCK_KV], K_tile)
+        kdt.load(io_tensors['V'][k*BLOCK_KV: (k+1)*BLOCK_KV], V_tile)
+        kdt.matmul(Q_tile, kdt.transpose(K_tile, 0, 1), out=cur_score_tile, accumulate=False)
+        kdt.reduce(cur_score_tile, 1, op='max', out=new_row_max_tile)
+        kdt.max(new_row_max_tile, row_max_tile, new_row_max_tile)
+
+        kdt.sub(row_max_tile, new_row_max_tile, scale_for_old_tile)
+        kdt.exp(scale_for_old_tile, scale_for_old_tile, 2.718281828459045)
+
+        kdt.sub(cur_score_tile, kdt.broadcast_to(kdt.unsqueeze(new_row_max_tile, 1), 1, BLOCK_KV), cur_score_tile)
+        kdt.exp(cur_score_tile, cur_score_tile, 2.718281828459045)
+        
+        kdt.reduce(cur_score_tile, 1, op='sum', out=cur_row_sum_tile)
+        kdt.fma(row_sum_tile, scale_for_old_tile, cur_row_sum_tile, row_sum_tile)
+
+        kdt.mul(O_tile, kdt.broadcast_to(kdt.unsqueeze(scale_for_old_tile, 1), 1, D), O_tile)
+        kdt.matmul(cur_score_tile, V_tile, O_tile, accumulate=True)
+
+        kdt.pow(new_row_max_tile, row_max_tile, 1.0)    # TODO Implement kdt.copy
+
+    kdt.div(O_tile, kdt.broadcast_to(kdt.unsqueeze(row_sum_tile, 1), 1, D), O_tile)
+    kdt.store(O_tile, io_tensors['O'][q_start: q_end])
+
+def get_kernel(task_id: int):
+    assert task_id == 4
+    return flash_attention_kernel
