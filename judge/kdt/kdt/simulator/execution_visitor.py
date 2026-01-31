@@ -6,6 +6,7 @@ Visits IR nodes and executes them using NumPy operations.
 
 import dataclasses
 import math
+import enum
 from typing import Dict, Any, Optional, Union, List, Tuple, Callable
 import numpy as np
 from kdt.ir import *
@@ -19,6 +20,13 @@ class GetTileDataRequest:
     tile: Tile
     is_output: bool = False
     memory_space: MemorySpace = MemorySpace.SPM
+
+class HardwareQueue(enum.Enum):
+    """
+    Represent the hardware queue type for instruction execution.
+    """
+    VXM = "VXM"
+    MXM = "MXM"
 
 class ExecutionVisitor(AutoRecursiveIRVisitor):
     """
@@ -36,6 +44,10 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         self.context = context
         self.tpu_spec = tpu_spec
         self.last_instr_finish_cycle = 0
+        self.last_instr_finish_cycle_in_hardware_queues: Dict[HardwareQueue, int] = {
+            HardwareQueue.VXM: 0,
+            HardwareQueue.MXM: 0,
+        }
 
     def get_cycle_usage(self) -> int:
         """Get total cycle usage of the executed job."""
@@ -134,7 +146,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
     # Helper methods for tile data access
     # ----------------------------------------------------------------------
 
-    def _get_tile_data_and_issuable_cycle_and_update_release_cycle(self, requests: List[GetTileDataRequest], instr_latency_calculator: Callable, update_isu_issue_cycle: bool = True) -> Tuple[List[np.ndarray], int]:
+    def _get_tile_data_and_issuable_cycle_and_update_release_cycle(self, requests: List[GetTileDataRequest], instr_latency_calculator: Callable, hardware_queue: Optional[HardwareQueue] = None, update_isu_issue_cycle: bool = True) -> Tuple[List[np.ndarray], int]:
         """
         This function:
         - Get tile data arrays
@@ -146,9 +158,12 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         `instr_latency_calculator` should be a callable that takes a list of all data chunks and returns the instruction execution time in cycles.
         """
         resolved_chunks = []    # (data_chunk, write_release_time_chunk, read_release_time_chunk) of every request
-        latest_cycle_constraints = [
+        issue_cycle_constraints = [
             self.context.get_nxt_isu_issue_cycle()
         ]
+
+        if hardware_queue is not None:
+            issue_cycle_constraints.append(self.last_instr_finish_cycle_in_hardware_queues[hardware_queue])
 
         for request in requests:
             tile = request.tile
@@ -183,12 +198,12 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             resolved_chunks.append((data_chunk, write_release_time_chunk, read_release_time_chunk))
 
             # Get issue cycle
-            latest_cycle_constraints.append(np.max(write_release_time_chunk, initial=0))   # 不论是读取还是写入，都需要等待上一次写入完成，防止 WAR 和 WAW 冲突
+            issue_cycle_constraints.append(np.max(write_release_time_chunk, initial=0))   # 不论是读取还是写入，都需要等待上一次写入完成，防止 WAR 和 WAW 冲突
             if request.is_output:
                 # 需要等待上一次读取完成，防止 RAW 冲突
-                latest_cycle_constraints.append(np.max(read_release_time_chunk, initial=0))
+                issue_cycle_constraints.append(np.max(read_release_time_chunk, initial=0))
             
-        issue_cycle = int(max(latest_cycle_constraints))
+        issue_cycle = int(max(issue_cycle_constraints))
         data_chunks = [x for (x, _, _) in resolved_chunks]
 
         # Update release times
@@ -204,10 +219,17 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
 
         # Update ISU next issue cycle
         if update_isu_issue_cycle:
-            self.context.advance_nxt_isu_issue_cycle()
+            self.context.nxt_isu_issue_cycle = issue_cycle+1
 
         # Update self.last_instr_finish_cycle
         self.last_instr_finish_cycle = max(self.last_instr_finish_cycle, finish_cycle)
+
+        # Update hardware queue finish cycle
+        if hardware_queue is not None:
+            self.last_instr_finish_cycle_in_hardware_queues[hardware_queue] = max(
+                self.last_instr_finish_cycle_in_hardware_queues[hardware_queue],
+                finish_cycle
+            )
 
         return (data_chunks, issue_cycle)
 
@@ -250,7 +272,8 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 GetTileDataRequest(node.x),
                 GetTileDataRequest(node.out, is_output=True),
             ],
-            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt)
+            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt),
+            HardwareQueue.VXM
         )
         y_value = node.y.accept(self)
 
@@ -281,7 +304,8 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 GetTileDataRequest(node.b),
                 GetTileDataRequest(node.out, is_output=True),
             ],
-            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt)
+            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt),
+            HardwareQueue.VXM
         )
         
         if not a_data.shape == b_data.shape == out_data.shape:
@@ -314,7 +338,8 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 GetTileDataRequest(node.b),
                 GetTileDataRequest(node.out, is_output=True),
             ],
-            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt)
+            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt),
+            HardwareQueue.VXM
         )
 
         if not a_data.shape == b_data.shape == out_data.shape:
@@ -339,7 +364,8 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 GetTileDataRequest(node.b),
                 GetTileDataRequest(node.out, is_output=True),
             ],
-            lambda chunks: math.ceil(chunks[0].shape[0]*chunks[0].shape[1]*chunks[1].shape[1] / self.tpu_spec.mxm_trpt)
+            lambda chunks: math.ceil(chunks[0].shape[0]*chunks[0].shape[1]*chunks[1].shape[1] / self.tpu_spec.mxm_trpt),
+            HardwareQueue.MXM
         )
 
         if a_data.ndim != 2 or b_data.ndim != 2 or out_data.ndim != 2:
@@ -359,7 +385,8 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 GetTileDataRequest(node.c),
                 GetTileDataRequest(node.out, is_output=True),
             ],
-            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt)
+            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt),
+            HardwareQueue.VXM
         )
 
         if not a_data.shape == b_data.shape == c_data.shape == out_data.shape:
@@ -373,7 +400,8 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 GetTileDataRequest(node.src),
                 GetTileDataRequest(node.out, is_output=True),
             ],
-            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt)
+            lambda chunks: math.ceil(chunks[0].size / self.tpu_spec.vxm_trpt),
+            HardwareQueue.VXM
         )
 
         data_shape = src_data.shape
@@ -405,7 +433,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 GetTileDataRequest(node.out, is_output=True),
             ],
             lambda x: 0,
-            False
+            update_isu_issue_cycle=False
         )
 
         if not cond_data.shape == a_data.shape == b_data.shape == out_data.shape:
@@ -419,7 +447,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 GetTileDataRequest(node.out, is_output=True),
             ],
             lambda x: 0,
-            False
+            update_isu_issue_cycle=False
         )
         out_data[...] = node.value
 
@@ -459,7 +487,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 GetTileDataRequest(node.tile),
             ],
             lambda x: 0,
-            False
+            update_isu_issue_cycle=False
         )
         print(f"[Job {self.context.job_id}] {node.msg}: {tile_data}")
 
