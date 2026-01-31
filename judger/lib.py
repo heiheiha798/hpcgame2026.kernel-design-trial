@@ -12,15 +12,18 @@ def set_random_seed(seed: int):
     torch.manual_seed(seed)
 
 class PlayersKernelHandler:
-    def __init__(self, players_kernel: kdt.KernelFunction, task_args: Dict[str, int], tpu_spec: kdt.TPUSpec):
+    def __init__(self, players_kernel: kdt.KernelFunction, task_args: Dict[str, int], tpu_spec: kdt.TPUSpec, print_ir: bool):
         self.players_kernel = players_kernel
         self.compiled_kernel = None
         self.tpu_spec = tpu_spec
         self.task_args = task_args
+        self.print_ir = print_ir
 
     def run(self, io_tensors: Dict[str, torch.Tensor]) -> int:
         if self.compiled_kernel is None:
             self.compiled_kernel = self.players_kernel.compile(self.task_args, io_tensors)
+            if self.print_ir:
+                self.compiled_kernel.print_ir()
         try:
             num_cycles = kdt.launch_kernel(self.compiled_kernel, io_tensors, self.tpu_spec)
         except TimeoutError:

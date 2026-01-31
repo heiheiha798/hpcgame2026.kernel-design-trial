@@ -7,6 +7,7 @@ import os
 
 from task1 import test_task1
 from task2 import test_task2
+from task3 import test_task3
 
 @dataclasses.dataclass
 class TaskSpec:
@@ -17,6 +18,7 @@ class TaskSpec:
 all_tasks = [
     TaskSpec('task1', test_task1, 2),
     TaskSpec('task2', test_task2, 2),
+    TaskSpec('task3', test_task3, 2),
 ]
 
 def main(args: argparse.Namespace):
@@ -53,7 +55,7 @@ def main(args: argparse.Namespace):
         score_of_task = 0.0
 
         for testcase_idx in range(task_spec.num_testcases):
-            score = task_spec.tester(testcase_idx, players_kernel)
+            score = task_spec.tester(testcase_idx, players_kernel, args.print_ir)
             score_of_task += score * (1.0 / task_spec.num_testcases)
         total_score += score_of_task
 
@@ -61,6 +63,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="KDT-TPU Kernel Judger")
     parser.add_argument('--task', type=int, help="Task ID to test (e.g., 1 for Task 1)")
     parser.add_argument('--kernel-impl-path', type=str, required=True, help="Path to the player's kernel implementation")
+    parser.add_argument('--print-ir', action='store_true')
     parsed_args = parser.parse_args()
 
     main(parsed_args)

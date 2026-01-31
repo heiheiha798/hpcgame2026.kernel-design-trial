@@ -3,7 +3,7 @@ import kdt
 
 import lib
 
-def test_task1(testcase_id: int, players_kernel: kdt.KernelFunction) -> float:
+def test_task1(testcase_id: int, players_kernel: kdt.KernelFunction, print_ir: bool) -> float:
     lib.set_random_seed(0)
 
     N, T = [
@@ -16,7 +16,8 @@ def test_task1(testcase_id: int, players_kernel: kdt.KernelFunction) -> float:
     players_kernel_handler = lib.PlayersKernelHandler(
         players_kernel,
         task_args,
-        tpu_spec
+        tpu_spec,
+        print_ir
     )
 
     num_cycles = None
