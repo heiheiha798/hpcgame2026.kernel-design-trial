@@ -211,7 +211,30 @@ class ASTVisitor(ast.NodeVisitor):
 
     def visit_If(self, node: ast.If) -> Any:
         """Visit if statement."""
-        raise UnsupportedFeatureError("if statements are not supported in KDT-DSL")
+        # Evaluate condition
+        cond = self._visit_expr(node.test)
+        # Save old instructions
+        old_instructions = self.current_instructions
+        # Then block
+        self.current_instructions = []
+        for stmt in node.body:
+            self.visit(stmt)
+        then_instructions = self.current_instructions
+        # Else block
+        else_instructions = []
+        if node.orelse:
+            self.current_instructions = []
+            for stmt in node.orelse:
+                self.visit(stmt)
+            else_instructions = self.current_instructions
+        # Restore old instructions, and create IfElse IR node
+        self.current_instructions = old_instructions
+        self._add_instruction(ir.IfElse(
+            cond,
+            ir.Block(then_instructions, loc=IRLoc(node)),
+            ir.Block(else_instructions, loc=IRLoc(node)) if else_instructions else None,
+            loc=IRLoc(node)
+        ))
 
     def visit_Call(self, node: ast.Call) -> Any:
         """Visit function call."""

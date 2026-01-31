@@ -148,6 +148,15 @@ class IRPrintor(IRVisitor):
         node.body.accept(self)
         self.indent_level -= 1
 
+    def visit_IfElse(self, node: IfElse):
+        self._print(str(node))
+        self.indent_level += 1
+        node.condition.accept(self)
+        node.then_body.accept(self)
+        if node.else_body:
+            node.else_body.accept(self)
+        self.indent_level -= 1
+        
     def visit_Kernel(self, node: Kernel):
         self._print(str(node))
         self.indent_level += 1

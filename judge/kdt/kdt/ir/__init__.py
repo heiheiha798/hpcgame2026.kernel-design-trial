@@ -46,6 +46,7 @@ from kdt.ir.ir import (
     # Program structure
     Block,
     ForLoop,
+    IfElse,
     Kernel,
 )
 
@@ -85,5 +86,6 @@ __all__ = [
     'Print',
     'Block',
     'ForLoop',
+    'IfElse',
     'Kernel',
 ]

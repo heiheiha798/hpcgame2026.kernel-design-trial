@@ -72,22 +72,18 @@ def matmul_kernel_pipelined_pingpong(task_args: Dict[str, int], io_tensors: Dict
     kdt.load(cur_A_global[:, 0*BLOCK_K: 1*BLOCK_K], cur_A_tile)
     kdt.load(cur_B_global[0*BLOCK_K: 1*BLOCK_K, :], cur_B_tile)
     
-    for k in range(0, K//BLOCK_K-1):
+    for k in range(0, K//BLOCK_K):
         # Load the next tile
-        nxt_A_tile = A_tile[(k+1) % NUM_STAGES]
-        nxt_B_tile = B_tile[(k+1) % NUM_STAGES]
-        kdt.load(cur_A_global[:, (k+1)*BLOCK_K: (k+2)*BLOCK_K], nxt_A_tile)
-        kdt.load(cur_B_global[(k+1)*BLOCK_K: (k+2)*BLOCK_K, :], nxt_B_tile)
+        if k < K//BLOCK_K - 1:
+            nxt_A_tile = A_tile[(k+1) % NUM_STAGES]
+            nxt_B_tile = B_tile[(k+1) % NUM_STAGES]
+            kdt.load(cur_A_global[:, (k+1)*BLOCK_K: (k+2)*BLOCK_K], nxt_A_tile)
+            kdt.load(cur_B_global[(k+1)*BLOCK_K: (k+2)*BLOCK_K, :], nxt_B_tile)
         # Compute on the current tile
         cur_A_tile = A_tile[k % NUM_STAGES]
         cur_B_tile = B_tile[k % NUM_STAGES]
         kdt.matmul(cur_A_tile, cur_B_tile, C_tmp_tile[k%2], accumulate=False)
         kdt.add(C_tile, C_tmp_tile[k%2], C_tile)
-
-    # Compute the last tile
-    last_A_tile = A_tile[(K//BLOCK_K-1) % NUM_STAGES]
-    last_B_tile = B_tile[(K//BLOCK_K-1) % NUM_STAGES]
-    kdt.matmul(last_A_tile, last_B_tile, C_tile, accumulate=True)
 
     kdt.store(C_tile, cur_C_global)
 
@@ -122,21 +118,17 @@ def matmul_kernel_pipelined_direct_accumulate(task_args: Dict[str, int], io_tens
     kdt.load(cur_A_global[:, 0*BLOCK_K: 1*BLOCK_K], cur_A_tile)
     kdt.load(cur_B_global[0*BLOCK_K: 1*BLOCK_K, :], cur_B_tile)
     
-    for k in range(0, K//BLOCK_K-1):
+    for k in range(0, K//BLOCK_K):
         # Load the next tile
-        nxt_A_tile = A_tile[(k+1) % NUM_STAGES]
-        nxt_B_tile = B_tile[(k+1) % NUM_STAGES]
-        kdt.load(cur_A_global[:, (k+1)*BLOCK_K: (k+2)*BLOCK_K], nxt_A_tile)
-        kdt.load(cur_B_global[(k+1)*BLOCK_K: (k+2)*BLOCK_K, :], nxt_B_tile)
+        if k < K//BLOCK_K - 1:
+            nxt_A_tile = A_tile[(k+1) % NUM_STAGES]
+            nxt_B_tile = B_tile[(k+1) % NUM_STAGES]
+            kdt.load(cur_A_global[:, (k+1)*BLOCK_K: (k+2)*BLOCK_K], nxt_A_tile)
+            kdt.load(cur_B_global[(k+1)*BLOCK_K: (k+2)*BLOCK_K, :], nxt_B_tile)
         # Compute on the current tile
         cur_A_tile = A_tile[k % NUM_STAGES]
         cur_B_tile = B_tile[k % NUM_STAGES]
         kdt.matmul(cur_A_tile, cur_B_tile, C_tile, accumulate=True)
-
-    # Compute the last tile
-    last_A_tile = A_tile[(K//BLOCK_K-1) % NUM_STAGES]
-    last_B_tile = B_tile[(K//BLOCK_K-1) % NUM_STAGES]
-    kdt.matmul(last_A_tile, last_B_tile, C_tile, accumulate=True)
 
     kdt.store(C_tile, cur_C_global)
 

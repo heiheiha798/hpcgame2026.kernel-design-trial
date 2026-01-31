@@ -527,5 +527,14 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             node.body.accept(self)
         self.context.clear_loop_var(node.loop_var)
 
+    def visit_IfElse(self, node: IfElse) -> Any:
+        condition = node.condition.accept(self)
+        if not isinstance(condition, bool):
+            raise TypeError(f"IfElse condition must be boolean, got {type(condition)}")
+        if condition:
+            node.then_body.accept(self)
+        elif node.else_body:
+            node.else_body.accept(self)
+
     def visit_Kernel(self, node: Kernel):
         node.body.accept(self)

@@ -76,6 +76,9 @@ class IRVisitor(abc.ABC):
     def visit_ForLoop(self, node: ForLoop) -> Any:
         pass
 
+    def visit_IfElse(self, node: IfElse) -> Any:
+        pass
+
     def visit_Kernel(self, node: Kernel) -> Any:
         pass
 
@@ -173,6 +176,12 @@ class AutoRecursiveIRVisitor(IRVisitor):
 
     def visit_ForLoop(self, node: ForLoop) -> Any:
         node.body.accept(self)
+
+    def visit_IfElse(self, node: IfElse) -> Any:
+        node.condition.accept(self)
+        node.then_body.accept(self)
+        if node.else_body:
+            node.else_body.accept(self)
 
     def visit_Kernel(self, node: Kernel) -> Any:
         node.body.accept(self)

@@ -741,6 +741,20 @@ class ForLoop(Instruction):
         return f"ForLoop(var={self.loop_var}, start={self.start}, end={self.end}, body={self.body})"
 
 
+class IfElse(Instruction):
+    """
+    Represents an if-else statement in the IR.
+    """
+    def __init__(self, condition: Expr, then_body: Block, else_body: Optional[Block] = None, **kwargs):
+        super().__init__(**kwargs)
+        self.condition = condition
+        self.then_body = then_body
+        self.else_body = else_body
+
+    def __repr__(self):
+        return f"IfElse(condition={self.condition}, then_body={self.then_body}, else_body={self.else_body})"
+
+
 class Kernel(IRNode):
     """
     Represents a KDT-DSL kernel function.
