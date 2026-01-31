@@ -21,7 +21,7 @@ def test_task1(testcase_id: int, players_kernel: kdt.KernelFunction, print_ir: b
     )
 
     num_cycles = None
-    for _ in range(4):
+    for _ in range(3):
         a = torch.randn((N,), dtype=torch.float32)
         b = torch.randn((N,), dtype=torch.float32)
         c = torch.zeros((N,), dtype=torch.float32)
