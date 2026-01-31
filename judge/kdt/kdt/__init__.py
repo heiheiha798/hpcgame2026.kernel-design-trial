@@ -111,7 +111,7 @@ def neq(a: Tile, b: Tile, out: Tile):
 def fma(a: Tile, b: Tile, c: Tile, out: Tile):
     _raise_outside_kernel("fma")
 
-def matmul(a: Tile, b: Tile, out: Tile):
+def matmul(a: Tile, b: Tile, out: Tile, accumulate: bool = False):
     _raise_outside_kernel("matmul")
 
 def reduce(x: Tile, dim: int, op: str, out: Tile):

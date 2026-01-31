@@ -130,6 +130,23 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         else:
             raise InternalError(f"Unsupported binary expression operation: {op}")
 
+    def visit_CompareExpr(self, node: CompareExpr) -> bool:
+        """Evaluate comparison expression."""
+        left = node.left.accept(self)
+        right = node.right.accept(self)
+        op = node.op
+
+        if op == CompareExprOp.LE:
+            return left < right
+        elif op == CompareExprOp.LEQ:
+            return left <= right
+        elif op == CompareExprOp.EQ:
+            return left == right
+        elif op == CompareExprOp.NEQ:
+            return left != right
+        else:
+            raise InternalError(f"Unsupported compare expression operation: {op}")
+        
     # ----------------------------------------------------------------------
     # Tile and TileStorage visiting (no-op for execution)
     # ----------------------------------------------------------------------
@@ -367,6 +384,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             lambda chunks: math.ceil(chunks[0].shape[0]*chunks[0].shape[1]*chunks[1].shape[1] / self.tpu_spec.mxm_trpt),
             HardwareQueue.MXM
         )
+        is_accumulate = node.accumulate.accept(self)
 
         if a_data.ndim != 2 or b_data.ndim != 2 or out_data.ndim != 2:
             raise ShapeError(f"matmul operands must be 2D matrices: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
@@ -374,7 +392,10 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         if a_data.shape[0] != out_data.shape[0] or b_data.shape[1] != out_data.shape[1] or a_data.shape[1] != b_data.shape[0]:
             raise ShapeError(f"Shape mismatch in matmul operation: a shape {a_data.shape}, b shape {b_data.shape}, out shape {out_data.shape}")
 
-        out_data[...] = np.matmul(a_data, b_data)
+        if is_accumulate:
+            out_data[...] += np.matmul(a_data, b_data)
+        else:
+            out_data[...] = np.matmul(a_data, b_data)
 
     def visit_FMA(self, node: FMA):
         """Execute fused multiply-add: out = a * b + c."""

@@ -301,11 +301,12 @@ kdt.neq(a: Tile, b: Tile, out: Tile)
 #### `kdt.matmul`
 
 ```python
-kdt.matmul(a: Tile, b: Tile, out: Tile)
+kdt.matmul(a: Tile, b: Tile, out: Tile, accumulate: bool = False)
 ```
 
 计算矩阵乘法 $out = a \times b$。假设 `a` 的形状为 `(M, K)`，`b` 的形状为 `(K, N)`，那么 `out` 的形状必须为 `(M, N)`。
 
+如果 `accumulate` 参数为 True，则计算 $out = out + a \times b$。
 
 #### `kdt.reduce`
 
@@ -488,7 +489,7 @@ KDT-TPU 包含两个关键组件：SM（可以理解为某种意义上的“计�
 
 上文我们提到，每个 KDT-DSL 的 Job 都会被分配到某一个 SM 上执行，不同 Job 之间互不干扰。每个 SM 内部包含四个单元：向量计算单元（VXM）、矩阵乘法计算单元（MXM）、片上存储（Scratchpad memory, SPM）以及指令发射调度单元（Issue & scheduling unit, ISU）。其中，MXM 能且仅能负责计算矩阵乘法指令 `kdt.matmul`，而 VXM 则负责其他计算指令（包括向量加法 `kdt.add`、向量乘法 `kdt.mul`等）。MXM 和 VXM 的输入、输出均为 SPM，访存指令则会在 SPM 和显存之间来回搬运数据。整个 KDT-TPU 包含若干 SM，不同 SM 之间是完全独立的，互不干扰。每个 SM 都有自己的 MXM, VXM, SPM 和 ISU。
 
-TODO SPM 大小
+SM 内部的 SPM 大小有限，具体大小见“测试点与评分标准”一章中的说明。
 
 ### 发射与调度
 
@@ -511,7 +512,7 @@ KDT-TPU 遵循着“顺序发射，乱序执行”的逻辑，也即，只要一
 
 KDT-TPU 与编译器会自动帮你分析指令之间的依赖关系，并在必要的时候等待被依赖的指令执行完成。此处“分析指令之间的依赖关系”的粒度是“单个元素”而不是“整个数据块”。举个例子：假设 `a` 是一个大小为 `[8, 8]` 的数据块，其中 `a[0:4, :]` 将在第 10 周期就绪，`a[4:8, :]` 将在第 20 周期就绪，那么一条以 `a[1, :]` 作为输入的指令将在第 10 周期就绪后就可以发射，而不需要等到第 20 周期。
 
-MXM 和 VXM 都有自己的指令队列，在发射计算指令时，ISU 会将这条计算指令放入 MXM 或 VXM 的指令队列中。MXM 和 VXM 会按照“先进先出”的顺序，依次处理自己的指令队列中的每条指令。如果前面的指令还没有执行完成，那么后面的指令就需要等待。
+MXM 和 VXM 都有自己的指令队列，在发射计算指令时，ISU 会将这条计算指令放入 MXM 或 VXM 的指令队列中。MXM 和 VXM 会按照“先进先出”的顺序，依次处理自己的指令队列中的每条指令。如果前面的指令还没有执行完成，那么后面的指令就需要等待。计算指令中的 `matmul` 指令会被发射到 MXM 中，而其他计算指令（比如 `add`, `mul` 等）则会被发射到 VXM 中。特别地，如果开启了 `matmul` 指令中的 `accumulate` 参数，那么该指令仍然会被发射到 MXM 中，且 accumulate 参数不会影响指令的执行周期。
 
 ### 指令单元吞吐
 

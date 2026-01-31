@@ -400,11 +400,13 @@ class ASTVisitor(ast.NodeVisitor):
                 FuncArg("a", InterpretOptions.TILE),
                 FuncArg("b", InterpretOptions.TILE),
                 FuncArg("out", InterpretOptions.TILE),
+                FuncArg("accumulate", InterpretOptions.EXPR, ir.ConstantExpr(ir.ConstantExprDataType.BOOL, False))
             ])
             instr = ir.MatMul(
                 args['a'],
                 args['b'],
                 args['out'],
+                args['accumulate'],
                 loc=IRLoc(node)
             )
         elif method_name == 'reduce':
@@ -517,9 +519,7 @@ class ASTVisitor(ast.NodeVisitor):
                 )
         elif isinstance(node, ast.Call):
             return self.visit_Call(node)
-        elif isinstance(node, ast.UnaryOp):
-            return self._resolve_expr(node)
-        elif isinstance(node, ast.BinOp):
+        elif isinstance(node, ast.UnaryOp) or isinstance(node, ast.BinOp) or isinstance(node, ast.Compare):
             return self._resolve_expr(node)
         elif isinstance(node, ast.Subscript):
             return self._visit_subscript(node)
@@ -696,6 +696,34 @@ class ASTVisitor(ast.NodeVisitor):
             for v in values[1:]:
                 result = ir.BinaryExpr(op, result, v, loc=IRLoc(node))
             return result
+        
+        elif isinstance(node, ast.Compare):
+            # Comparison operation
+            if len(node.ops) != 1 or len(node.comparators) != 1:
+                raise UnsupportedFeatureError("Chained comparisons are not supported")
+            left = self._resolve_expr(node.left)
+            right = self._resolve_expr(node.comparators[0])
+            op_node = node.ops[0]
+            swap_ab = False
+            if isinstance(op_node, ast.Lt):
+                op = ir.CompareExprOp.LE
+            elif isinstance(op_node, ast.LtE):
+                op = ir.CompareExprOp.LEQ
+            elif isinstance(op_node, ast.Gt):
+                op = ir.CompareExprOp.LE
+                swap_ab = True
+            elif isinstance(op_node, ast.GtE):
+                op = ir.CompareExprOp.LEQ
+                swap_ab = True
+            elif isinstance(op_node, ast.Eq):
+                op = ir.CompareExprOp.EQ
+            elif isinstance(op_node, ast.NotEq):
+                op = ir.CompareExprOp.NEQ
+            else:
+                raise UnsupportedFeatureError(f"Unsupported comparison operator: {op_node.__class__.__name__}")
+            if swap_ab:
+                left, right = right, left
+            return ir.CompareExpr(op, left, right, loc=IRLoc(node))
         
         elif isinstance(node, ast.Call):
             # Function call (e.g., kdt.get_job_id())

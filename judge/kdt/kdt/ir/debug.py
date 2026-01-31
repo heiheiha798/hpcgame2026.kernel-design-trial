@@ -34,6 +34,13 @@ class IRPrintor(IRVisitor):
         node.right.accept(self)
         self.indent_level -= 1
     
+    def visit_CompareExpr(self, node: CompareExpr):
+        self._print(str(node))
+        self.indent_level += 1
+        node.left.accept(self)
+        node.right.accept(self)
+        self.indent_level -= 1
+        
     def visit_TileStorage(self, node: TileStorage):
         self._print(str(node))
 
@@ -74,6 +81,7 @@ class IRPrintor(IRVisitor):
         node.a.accept(self)
         node.b.accept(self)
         node.out.accept(self)
+        node.accumulate.accept(self)
         self.indent_level -= 1
     
     def visit_FMA(self, node: FMA):

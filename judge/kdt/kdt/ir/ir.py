@@ -56,6 +56,13 @@ class BinaryExprOp(Enum):
     LSHIFT = "<<"
     RSHIFT = ">>"
 
+class CompareExprOp(Enum):
+    """Comparison expression operations."""
+    LE = "<"
+    LEQ = "<="
+    EQ = "=="
+    NEQ = "!="
+
 class UnaryOp(Enum):
     """Unary operations."""
     EXP = "exp"
@@ -298,6 +305,38 @@ class BinaryExpr(Expr):
         else:
             raise IRException(f"Unsupported operation: {self.op}")
 
+class CompareExpr(Expr):
+    """Comparison operation on two expressions."""
+    def __init__(self, op: CompareExprOp, left: Expr, right: Expr, **kwargs):
+        super().__init__(**kwargs)
+        if op not in CompareExprOp:
+            raise IRException(f"Unsupported operation: {op}")
+        self.op = op
+        self.left = left
+        self.right = right
+
+    def __repr__(self):
+        return f"CompareExpr({self.left}, {self.op}, {self.right})"
+    
+    def __str__(self) -> str:
+        return f"({self.left} {self.op.value} {self.right})"
+    
+    def as_constant(self) -> Optional[ExprValueT]:
+        left_val = self.left.as_constant()
+        right_val = self.right.as_constant()
+        if left_val is None or right_val is None:
+            return None
+        if self.op == CompareExprOp.LE:
+            return left_val < right_val
+        elif self.op == CompareExprOp.LEQ:
+            return left_val <= right_val
+        elif self.op == CompareExprOp.EQ:
+            return left_val == right_val
+        elif self.op == CompareExprOp.NEQ:
+            return left_val != right_val
+        else:
+            raise IRException(f"Unsupported operation: {self.op}")
+        
 # ----------------------------------------------------------------------
 # Shape
 # ----------------------------------------------------------------------
@@ -543,17 +582,18 @@ class Compare(Instruction):
 
 class MatMul(Instruction):
     """
-    kdt.matmul(a, b, out)
+    kdt.matmul(a, b, out, accumulate=False)
     Matrix multiplication.
     """
-    def __init__(self, a: Tile, b: Tile, out: Tile, **kwargs):
+    def __init__(self, a: Tile, b: Tile, out: Tile, accumulate: Expr, **kwargs):
         super().__init__(**kwargs)
         self.a = a
         self.b = b
         self.out = out
+        self.accumulate = accumulate
 
     def __repr__(self):
-        return f"MatMul(a={self.a}, b={self.b}, out={self.out})"
+        return f"MatMul(a={self.a}, b={self.b}, out={self.out}, accumulate={self.accumulate})"
 
 class FMA(Instruction):
     """

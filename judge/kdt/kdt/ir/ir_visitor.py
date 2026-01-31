@@ -25,6 +25,9 @@ class IRVisitor(abc.ABC):
     def visit_BinaryExpr(self, node: BinaryExpr) -> Any:
         pass
 
+    def visit_CompareExpr(self, node: CompareExpr) -> Any:
+        pass
+    
     # Tiles
     def visit_TileStorage(self, node: TileStorage) -> Any:
         pass
@@ -101,6 +104,10 @@ class AutoRecursiveIRVisitor(IRVisitor):
         node.left.accept(self)
         node.right.accept(self)
 
+    def visit_CompareExpr(self, node: CompareExpr) -> Any:
+        node.left.accept(self)
+        node.right.accept(self)
+
     # Tiles
     def visit_TileStorage(self, node: TileStorage) -> Any:
         pass
@@ -127,6 +134,7 @@ class AutoRecursiveIRVisitor(IRVisitor):
         node.a.accept(self)
         node.b.accept(self)
         node.out.accept(self)
+        node.accumulate.accept(self)
 
     def visit_FMA(self, node: FMA) -> Any:
         node.a.accept(self)
