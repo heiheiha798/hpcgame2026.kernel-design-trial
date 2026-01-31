@@ -466,7 +466,7 @@ class ASTVisitor(ast.NodeVisitor):
             # fill(x, value)
             args = self._parse_func_call_args(node, [
                 FuncArg("out", InterpretOptions.TILE),
-                FuncArg("value", InterpretOptions.EXPR)
+                FuncArg("value", InterpretOptions.CONST)
             ])
             instr = ir.Fill(
                 args['out'],
