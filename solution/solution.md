@@ -1,0 +1,75 @@
+# 算子设计初探（kernel-design-trial）题目解析
+
+这篇文档中囊括了 HPC Game 2026 Kernel Design Trial（算子设计初探）赛题的全部解析内容。
+
+> 本文档中会时不时地出现这种格式的引用块，这代表这些技巧不仅在优化 KDT-TPU 上的程序有用，在实际的 GPU 编程中也同样适用。
+
+## 任务 1：向量加法
+
+这是最简单的任务：实现两个向量的加法运算。
+
+想拿到正确性分数，把题面中提供的示例程序抄一遍即可。具体来说，开若干个 job（或者在一个 job 里面写一个大循环也行），先使用 `kdt.load` 把输入向量 `a` 和 `b` 从全局内存加载到 SPM，然后在 SPM 里进行逐元素相加，最后使用 `kdt.store` 把结果写回全局内存，就可以了。这个做法可以通过测试点 1，但会因为模拟超时而无法通过测试点 2。（`solution/task1/naive.py`）
+
+为什么题面中的代码无法通过测试点 2 呢？因为它的每个 job 只处理 4 个元素，因此在测试点 2 中需要启动 $64 \times 16384 / 4 = 262144$ 个 job，这对于性能辣鸡的 Python 模拟器来说实在是太多了。因此，想拿到测试点 2 的正确性分数，就需要减少 job 数量。将常量 `BLOCK_SIZE` 改大（512 以上应该就可以）即可拿到测试点 2 的正确性分数。（`solution/task1/larger-block.py`）
+
+如何拿到测试点 2 的性能分数呢？聪明的你应该发现了，改大 `BLOCK_SIZE` 就可以少吃一些内存传输延迟，毕竟在 KDT-TPU 中，内存传输延迟是按传输次数计算的，而不是按传输数据量计算的。因此，将 `BLOCK_SIZE` 开到 16384（SPM 容量允许的最大值），便可以拿到一半左右的性能分数。（`solution/task1/largest-block.py`）
+
+> 增大 BLOCK_SIZE（也即单次处理的数据量），有助于中和那些固定开销，提高性能。
+
+那么如何拿到满分呢？我们不妨考虑一下目前算子的执行时序：
+
+- 花 50 周期把数据运进来
+- 花 $16384/128 = 128$ 周期做计算
+- 花 50 周期把数据写回去
+
+我们一共花了 228 周期，但这里面只有 128 周期是在做有用的计算，这太浪费了！
+
+那该怎么办呢？重叠计算与访存！
+
+首先，本任务中的 SM 数量为 1，因此不同 job 之间天生就是串行执行的，无法通过并行 job 来重叠计算与访存。但我们可以在单个 job 内部实现计算与访存的重叠。我们先把代码改成“只启动一个 job，由这个 job 来处理所有的加法任务”的样子，然后在这个 job 里做以下的事情：
+
+1. 开六个大小为 4096 个 float 的 SPM tile，分别叫 a0, b0, c0, a1, b1, c1
+2. 读取 a0 和 b0（为 a 和 b 的前 4096 个数字）
+3. 读取 a1 和 b1（为 a 和 b 中接下来的 4096 个数字）
+4. 对 a0 和 b0 做加法，并把结果写回 c0
+5. 把 c0 写回全局内存（按照 KDT-TPU“顺序发射，乱序执行”的规则，这一步需要等到 4 结束后才能发射）
+6. 读取 a0 和 b0（为 a 和 b 中接下来的 4096 个数字）
+7. 对 a1 和 b1 做加法，并把结果写回 c1
+8. 把 c1 写回全局内存
+9. 读取 a1 和 b1（为 a 和 b 中接下来的 4096 个数字）
+10. ...
+
+上面的做法就叫做 ping-pong buffer。该做法的本质是维护两组 buffer，在一组 buffer 上进行计算的同时，另一组 buffer 正在进行访存操作，从而实现计算与访存的重叠。这种方式可以拿到满分（`solution/task1/pingpong.py`）。
+
+> 掩盖计算与访存的延迟可以大幅提高算子性能。
+
+> 通过在单个 job 内部使用 ping-pong buffer，可以实现计算与访存的重叠，从而提升性能。
+
+## 任务 2：矩阵乘法
+
+naive 做法很简单：将结果矩阵 C 切成 `BLOCK_M x BLOCK_N` 的小块，每个 job 负责计算一个小块。每个 job 里面维护一个临时的累加 buffer，遍历所有的 K，把对应的 A 和 B 的小块做矩阵乘法并加到累加 buffer 上即可（`solution/task2/naive.py`）。
+
+> 这种将 C 矩阵切分为小块，每个 job 计算一小块的做法，是现代加速器（比如 NVIDIA GPU, Google TPU）计算矩阵乘法的经典做法。
+
+但这样做还有之前的问题：拿取数据有 $L_{mem} = 1000$ 周期的延迟，在此期间我们什么有用的计算都做不到！如此成績，使人汗顏，羞也不羞！我们仍然可以使用任务一中的 ping-pong buffer 解决这个问题，只需要：
+
+```python3
+# Load the first tile
+cur_A_tile = A_tile[0]
+cur_B_tile = B_tile[0]
+kdt.load(cur_A_global[:, 0*BLOCK_K: 1*BLOCK_K], cur_A_tile)
+kdt.load(cur_B_global[0*BLOCK_K: 1*BLOCK_K, :], cur_B_tile)
+
+for k in range(0, K//BLOCK_K):
+    # Load the next tile
+    if k < K//BLOCK_K - 1:
+        nxt_A_tile = A_tile[(k+1) % NUM_STAGES]
+        nxt_B_tile = B_tile[(k+1) % NUM_STAGES]
+        kdt.load(cur_A_global[:, (k+1)*BLOCK_K: (k+2)*BLOCK_K], nxt_A_tile)
+        kdt.load(cur_B_global[(k+1)*BLOCK_K: (k+2)*BLOCK_K, :], nxt_B_tile)
+    # Compute on the current tile
+    cur_A_tile = A_tile[k % NUM_STAGES]
+    cur_B_tile = B_tile[k % NUM_STAGES]
+    kdt.matmul(cur_A_tile, cur_B_tile, C_tile, accumulate=True)
+```
+说白了还是那招：在计算当前块的时候，提前加载下一个块的数据。对于这道题目的配置（$L_{mem} = 1000$），取 `BLOCK_M = BLOCK_N = BLOCK_K = 128`，即可在满足 SPM 大小要求的情况下，让单个块的计算耗时（$128 \times 128 \times 128 / 2048 = 1024$ 周期）大于 $L_{mem}$。
