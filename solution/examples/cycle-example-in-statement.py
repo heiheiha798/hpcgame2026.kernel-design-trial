@@ -3,7 +3,7 @@ from typing import Dict, List
 import kdt
 import torch
 
-def calculate_num_jobs_matmul(task_args: dict[str, int]):
+def calculate_num_jobs_matmul(task_args: Dict[str, int]):
     return 1
     
 @kdt.kernel(num_jobs_calculator=calculate_num_jobs_matmul)
