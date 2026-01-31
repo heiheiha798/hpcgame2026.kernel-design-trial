@@ -587,45 +587,43 @@ class ASTVisitor(ast.NodeVisitor):
                     node
                 )
         elif isinstance(value, ir.Tile):
-            pass
+            cur_slice = node.slice
+            if not isinstance(cur_slice, ast.Tuple):
+                cur_slice = ast.Tuple(elts=[cur_slice], ctx=ast.Load())
+
+            if len(cur_slice.elts) > len(value.shape.dims):
+                raise SemanticError(
+                    "Too many indices for tile subscript",
+                    node
+                )
+            new_value_dim_idx = 0
+            for t in cur_slice.elts:
+                if isinstance(t, ast.Slice):
+                    # Slice operation
+                    if t.step is not None:
+                        raise UnsupportedFeatureError(
+                            "Slice step not supported",
+                            t
+                        )
+                    start = self._resolve_expr(t.lower) if t.lower else ir.ConstantExpr(ir.ConstantExprDataType.INT, 0, loc=IRLoc(t))
+                    end = self._resolve_expr(t.upper) if t.upper else value.shape[new_value_dim_idx]
+                    value = value.get_sliced(new_value_dim_idx, start, end)
+                    new_value_dim_idx += 1
+                elif isinstance(t, ast.Constant) and t.value is Ellipsis:
+                    raise UnsupportedFeatureError(
+                        "Ellipsis (...) not supported in subscript",
+                        t
+                    )
+                else:
+                    cur_index = self._resolve_expr(t)
+                    value = value.get_indexed(new_value_dim_idx, cur_index)
+                    # Note: after indexing, the dimension is removed, so do not increment new_value_dim_idx
+            return value
         else:
             raise TypeError(
                 "Only tiles can be indexed with subscript",
                 node
             )
-
-        cur_slice = node.slice
-        if not isinstance(cur_slice, ast.Tuple):
-            cur_slice = ast.Tuple(elts=[cur_slice], ctx=ast.Load())
-
-        if len(cur_slice.elts) > len(value.shape.dims):
-            raise SemanticError(
-                "Too many indices for tile subscript",
-                node
-            )
-        new_value_dim_idx = 0
-        for old_value_dim_idx, t in enumerate(cur_slice.elts):
-            if isinstance(t, ast.Slice):
-                # Slice operation
-                if t.step is not None:
-                    raise UnsupportedFeatureError(
-                        "Slice step not supported",
-                        t
-                    )
-                start = self._resolve_expr(t.lower) if t.lower else ir.ConstantExpr(ir.ConstantExprDataType.INT, 0, loc=IRLoc(t))
-                end = self._resolve_expr(t.upper) if t.upper else value.shape[old_value_dim_idx]
-                value = value.get_sliced(new_value_dim_idx, start, end)
-                new_value_dim_idx += 1
-            elif isinstance(t, ast.Constant) and t.value is Ellipsis:
-                raise UnsupportedFeatureError(
-                    "Ellipsis (...) not supported in subscript",
-                    t
-                )
-            else:
-                cur_index = self._resolve_expr(t)
-                value = value.get_indexed(new_value_dim_idx, cur_index)
-                # Note: after indexing, the dimension is removed, so do not increment new_value_dim_idx
-        return value
 
     def _parse_shape(self, node: ast.expr) -> List[ir.Expr]:
         """Parse shape expression (tuple of integers or single integer)."""
