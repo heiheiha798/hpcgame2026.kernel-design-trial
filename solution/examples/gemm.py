@@ -3,7 +3,7 @@ from typing import Dict, List
 import kdt
 import torch
 
-def calculate_num_jobs_matmul(task_args: dict[str, int]):
+def calculate_num_jobs_matmul(task_args: Dict[str, int]):
     M, N, K = task_args['M'], task_args['N'], task_args['K']
     BLOCK_M, BLOCK_N, BLOCK_K = 256, 256, 64
     assert M % BLOCK_M == 0 and N % BLOCK_N == 0 and K % BLOCK_K == 0, "矩阵维度必须是块大小的整数倍"

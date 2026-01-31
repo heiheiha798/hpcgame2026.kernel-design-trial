@@ -8,7 +8,7 @@ from typing import Tuple, Union
 from functools import wraps
 
 # Re-export public API from language module
-from kdt.language import kernel, launch_kernel
+from kdt.language import kernel, launch_kernel, KernelFunction, CompiledKernel
 from kdt.ir import Tile
 from kdt import utils
 from kdt.simulator import TPUSpec
