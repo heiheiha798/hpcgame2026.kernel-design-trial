@@ -1,4 +1,4 @@
-# 流水排排乐（kernel-design-trial）
+# 算子设计初探（kernel-design-trial）
 
 ## 背景
 
