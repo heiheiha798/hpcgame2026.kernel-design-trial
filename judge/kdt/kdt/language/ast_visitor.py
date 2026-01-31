@@ -542,7 +542,7 @@ class ASTVisitor(ast.NodeVisitor):
                 )
         elif isinstance(node, ast.Call):
             return self.visit_Call(node)
-        elif isinstance(node, ast.UnaryOp) or isinstance(node, ast.BinOp) or isinstance(node, ast.Compare):
+        elif isinstance(node, ast.UnaryOp) or isinstance(node, ast.BinOp) or isinstance(node, ast.Compare) or isinstance(node, ast.BoolOp):
             return self._resolve_expr(node)
         elif isinstance(node, ast.Subscript):
             return self._visit_subscript(node)
