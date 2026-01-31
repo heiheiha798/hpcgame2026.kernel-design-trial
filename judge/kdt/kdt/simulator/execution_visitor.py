@@ -7,6 +7,7 @@ Visits IR nodes and executes them using NumPy operations.
 import dataclasses
 import math
 import enum
+import time
 from typing import Dict, Any, Optional, Union, List, Tuple, Callable
 import numpy as np
 from kdt.ir import *
@@ -39,10 +40,11 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
         context: ExecutionContext for current job
     """
 
-    def __init__(self, context: ExecutionContext, tpu_spec: TPUSpec):
+    def __init__(self, context: ExecutionContext, tpu_spec: TPUSpec, end_time_limit: float):
         super().__init__()
         self.context = context
         self.tpu_spec = tpu_spec
+        self.end_time_limit = end_time_limit
         self.last_instr_finish_cycle = 0
         self.last_instr_finish_cycle_in_hardware_queues: Dict[HardwareQueue, int] = {
             HardwareQueue.VXM: 0,
@@ -514,12 +516,16 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
 
     def visit_Block(self, node: Block):
         for instr in node.instructions:
+            if time.time() > self.end_time_limit:
+                raise TimeoutError(f"Simulation exceeded time limit.")
             instr.accept(self)
 
     def visit_ForLoop(self, node: ForLoop):
         start = node.start.accept(self)
         end = node.end.accept(self)
         if not isinstance(start, int) or not isinstance(end, int):
+            if time.time() > self.end_time_limit:
+                raise TimeoutError(f"Simulation exceeded time limit.")
             raise TypeError(f"ForLoop bounds must be integers, got start={start}, end={end}")
 
         for i in range(start, end):
