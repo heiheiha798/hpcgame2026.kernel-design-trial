@@ -33,7 +33,7 @@ def flash_attention_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.
     cur_row_sum_tile = kdt.alloc_spm((BLOCK_Q, ))
     scale_for_old_tile = kdt.alloc_spm((BLOCK_Q, ))
 
-    kdt.fill(row_max_tile, -100000000)
+    kdt.fill(row_max_tile, -1e30)
 
     kdt.load(io_tensors['Q'][q_start: q_end], Q_tile)
 
