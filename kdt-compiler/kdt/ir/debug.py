@@ -109,6 +109,13 @@ class IRPrintor(IRVisitor):
         node.out.accept(self)
         self.indent_level -= 1
     
+    def visit_Copy(self, node: Copy):
+        self._print(str(node))
+        self.indent_level += 1
+        node.src.accept(self)
+        node.dst.accept(self)
+        self.indent_level -= 1
+        
     def visit_Fill(self, node: Fill):
         self._print(str(node))
         self.indent_level += 1

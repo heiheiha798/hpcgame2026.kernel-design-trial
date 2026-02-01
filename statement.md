@@ -363,6 +363,16 @@ kdt.where(cond, x, y, out)  # 根据 cond 从 x 和 y 中选择元素填充到 o
 # 现在 out 的内容为 [10, 2, 30]
 ```
 
+#### `kdt.copy`
+
+```python
+kdt.copy(src: Tile, dst: Tile)
+```
+
+将数据块 `src` 中的内容逐元素复制到数据块 `dst` 中。`src` 和 `dst` 的形状、数据类型必须完全相同。
+
+请注意，如果 `a` 和 `b` 是两个数据块，那么 `a = b` 这条语句并不会将 `b` 的内容复制到 `a` 中，而是将 `a` 重新绑定（rebind）到 `b` 所指向的数据块上。因此，如果你想要将数据块 `b` 的内容复制到数据块 `a` 中，请使用 `kdt.copy(b, a)`。
+
 #### `kdt.fill`
 
 ```python

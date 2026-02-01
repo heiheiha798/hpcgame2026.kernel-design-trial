@@ -645,6 +645,20 @@ class Where(Instruction):
         return f"Where(cond={self.cond}, x={self.a}, y={self.b}, out={self.out})"
 
 
+class Copy(Instruction):
+    """
+    kdt.copy(src, dst)
+    Copies data from tile src to tile dst.
+    """
+    def __init__(self, src: Tile, dst: Tile, **kwargs):
+        super().__init__(**kwargs)
+        self.src = src
+        self.dst = dst
+
+    def __repr__(self):
+        return f"Copy(src={self.src}, dst={self.dst})"
+    
+
 class Fill(Instruction):
     """
     kdt.fill(x, value)

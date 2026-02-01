@@ -10,6 +10,7 @@ import enum
 import time
 from typing import Dict, Any, Optional, Union, List, Tuple, Callable
 import numpy as np
+from ..ir import Copy
 from kdt.ir import *
 from kdt.ir.ir_visitor import AutoRecursiveIRVisitor
 from kdt.ir.errors import *
@@ -464,6 +465,21 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
 
         out_data[...] = np.where(cond_data, a_data, b_data)
 
+    def visit_Copy(self, node: Copy) -> Any:
+        [src_data, dst_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+            [
+                GetTileDataRequest(node.src),
+                GetTileDataRequest(node.dst, is_output=True),
+            ],
+            lambda x: 0,
+            update_isu_issue_cycle=False
+        )
+
+        if src_data.shape != dst_data.shape:
+            raise ShapeError(f"Shape mismatch in copy operation: src shape {src_data.shape}, dst shape {dst_data.shape}")
+
+        dst_data[...] = src_data
+        
     def visit_Fill(self, node: Fill):
         [out_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
             [

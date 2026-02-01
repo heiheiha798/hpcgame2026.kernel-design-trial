@@ -121,6 +121,9 @@ def reduce(x: Tile, dim: int, op: str, out: Tile):
 def where(cond: Tile, a: Tile, b: Tile, out: Tile):
     _raise_outside_kernel("where")
 
+def copy(x: Tile, y: Tile):
+    _raise_outside_kernel("copy")
+
 def fill(x: Tile, value: float):
     _raise_outside_kernel("fill")
 

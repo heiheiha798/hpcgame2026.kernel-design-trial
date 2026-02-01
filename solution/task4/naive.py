@@ -1,7 +1,7 @@
 from typing import Dict
 
-import kdt
 import torch
+import kdt
 
 def calculate_num_jobs_matmul(task_args: Dict[str, int]):
     S_qo = task_args['S_qo']
@@ -56,7 +56,7 @@ def flash_attention_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.
         kdt.mul(O_tile, kdt.broadcast_to(kdt.unsqueeze(scale_for_old_tile, 1), 1, D), O_tile)
         kdt.matmul(cur_score_tile, V_tile, O_tile, accumulate=True)
 
-        kdt.pow(new_row_max_tile, row_max_tile, 1.0)    # TODO Implement kdt.copy
+        kdt.copy(new_row_max_tile, row_max_tile)
 
     kdt.div(O_tile, kdt.broadcast_to(kdt.unsqueeze(row_sum_tile, 1), 1, D), O_tile)
     kdt.store(O_tile, io_tensors['O'][q_start: q_end])

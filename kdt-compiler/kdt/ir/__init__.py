@@ -37,6 +37,7 @@ from kdt.ir.ir import (
     FMA,
     Reduce,
     Where,
+    Copy,
     Fill,
     # Data movement
     Load,
@@ -80,6 +81,7 @@ __all__ = [
     'FMA',
     'Reduce',
     'Where',
+    'Copy',
     'Fill',
     'Load',
     'Store',

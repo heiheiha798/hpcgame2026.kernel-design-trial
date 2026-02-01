@@ -37,6 +37,7 @@ class ASTVisitor(ast.NodeVisitor):
         'fma': ir.FMA,
         'reduce': ir.Reduce,
         'where': ir.Where,
+        'copy': ir.Copy,
         'fill': ir.Fill,
         'load': ir.Load,
         'store': ir.Store,
@@ -474,6 +475,17 @@ class ASTVisitor(ast.NodeVisitor):
                 args['a'],
                 args['b'],
                 args['out'],
+                loc=IRLoc(node)
+            )
+        elif method_name == 'copy':
+            # copy(src, dst)
+            args = self._parse_func_call_args(node, [
+                FuncArg("src", InterpretOptions.TILE),
+                FuncArg("dst", InterpretOptions.TILE)
+            ])
+            instr = ir.Copy(
+                args['src'],
+                args['dst'],
                 loc=IRLoc(node)
             )
         elif method_name == 'fill':

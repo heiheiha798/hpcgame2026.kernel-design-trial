@@ -57,6 +57,9 @@ class IRVisitor(abc.ABC):
     def visit_Where(self, node: Where) -> Any:
         pass
 
+    def visit_Copy(self, node: Copy) -> Any:
+        pass
+
     def visit_Fill(self, node: Fill) -> Any:
         pass
 
@@ -155,6 +158,10 @@ class AutoRecursiveIRVisitor(IRVisitor):
         node.b.accept(self)
         node.out.accept(self)
 
+    def visit_Copy(self, node: Copy) -> Any:
+        node.src.accept(self)
+        node.dst.accept(self)
+        
     def visit_Fill(self, node: Fill) -> Any:
         node.out.accept(self)
 
