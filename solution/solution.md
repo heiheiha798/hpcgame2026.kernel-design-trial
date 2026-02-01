@@ -101,4 +101,31 @@ for k in range(0, K//BLOCK_K):
 
 完全 pipelined 的实现见 `solution/task3/fully-pipelined-impl2.py`。
 
+工业级 CUDA 实现：https://github.com/deepseek-ai/DeepGEMM/blob/0f5f2662027f0db05d4e3f6a94e56e2d8fc45c51/deep_gemm/include/deep_gemm/impls/sm90_fp8_gemm_1d1d.cuh
+
 ## 任务 4：Flash Attention
+
+简单的实现见 `solution/task4/naive.py`。
+
+这个实现还是有之前的问题：所有东西都是串行执行的，无法掩盖延迟。如果我们可以将 attention 的计算过程拆分为三个阶段（stage）：
+1. `P[k]` 阶段：计算 $P[k] = Q \ K[k]^T$
+2. `S[k]` 阶段：计算 $S[k] = \text{softmax}(P[k])$
+3. `O[k]` 阶段：缩放 O，并计算 $O += S[k] \ V[k]$
+
+其中，$k$ 代表当前正在处理的 K/V 块的下标。
+
+那么在该实现中，我们的 pipeline 长这样：`P[0], S[0], O[0], P[1], S[1], O[1], ...`。也就是说，必须等到 `P[k]` 完成之后，才能发射 `S[k]`，而 `S[k]` 完成之后，才能发射 `O[k]`。这导致了 `S[k]` 和 `O[k]` 的延迟无法被掩盖，MXM 和 VXM 的利用率不高。
+
+我们先来分析一下算子的瓶颈是在 VXM 还是在 MXM 中。取 $D = 128$，`BLOCK_QO` = `BLOCK_KV` = 128，那么处理单个块的 MXM 与 VXM 耗时如下：
+- MXM 理论计算周期为 `BLOCK_QO*BLOCK_KV*(D+D)/2048` = 2048 周期
+- VXM 理论计算周期为 `BLOCK_QO*BLOCK_KV/128 * 4 + BLOCK_QO*D/128` = 512+128 = 640 周期（前面的 `*4` 分别来自 reduce 取 max，减法，softmax，reduce 取 sum 四步；后面的加法来自缩放原来的 O）
+
+因此，瓶颈在 MXM 上，我们要优化 MXM 的利用率。
+
+那应该怎样优化呢？如果不考虑访存延迟的话，我们可以把 pipeline 改成 `P[0], S[0], P[1], O[0], S[1], P[2], O[1], S[2], P[3], O[2], S[3], P[4], O[3], S[4], P[5], O[4], ...`，相当于是把 `O[k]` 给延后了一步执行。这样，计算 `S[k]` 就可以被 `O[k-1]` 的计算时间掩盖掉，从而提升 MXM 的利用率。至于访存？仿照 PingPong buffer，提前发射拷贝请求即可。
+
+详见 `solution/task4/pipelined.py`。
+
+DeepSeek FlashMLA 仓库的 Sparse Attention on NVIDIA sm100 architecture 算子也使用了类似的思路：https://github.com/deepseek-ai/FlashMLA/blob/main/csrc/sm100/prefill/sparse/fwd/head128/phase1.cuh
+
+感兴趣的同学可以读一读 [这篇 Blog](https://github.com/deepseek-ai/FlashMLA/blob/main/docs/20250422-new-kernel-deep-dive.md)，里面详细介绍了一个与本算子相似的 Flash MLA 算子的设计思路，包括这个算子如何精巧地改造 online exp 算法与排布执行时序，让 CUDA Core（相当于 VXM）与 Tensor Core（相当于 MXM）的计算重叠，将 exp 的延迟隐藏到矩阵乘法背后。
