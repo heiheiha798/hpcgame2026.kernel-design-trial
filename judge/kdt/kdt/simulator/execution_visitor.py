@@ -209,7 +209,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             if not isinstance(start_offset, int):
                 raise TypeError(f"Start index must be integer, got {type(start_offset)}")
             if start_offset < 0 or start_offset + sum([(a-1)*b for (a, b) in zip(shape, tile.strides)]) >= base_array.size:
-                raise ValueError(f"Start index {start_offset} with shape {shape}, stride {tile.strides} out of bounds for storage with size {base_array.size}")
+                raise IndexError(f"Start index {start_offset} with shape {shape}, stride {tile.strides} out of bounds for storage with size {base_array.size}. Check whether your buffer access is out-of-bound.")
 
             data_chunk = self._get_chunk(base_array, shape, tile.strides, start_offset)
             write_release_time_chunk = self._get_chunk(storage_state.write_release_time, shape, tile.strides, start_offset)

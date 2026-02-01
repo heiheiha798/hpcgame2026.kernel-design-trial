@@ -65,7 +65,7 @@ kdt.launch_kernel(my_kernel_compiled, io_tensors)
 - 使用各种计算指令（比如 `kdt.add`, `kdt.matmul` 等）对 SPM 上的数据块进行计算，产生中间结果。
 - 使用 `kdt.store` 指令将 SPM 上的结果数据块搬运回显存。
 
-由于 SPM 的容量有限（每个 SM 的 SPM 只有 1024 KB[TODO Check]），因此可能需要对输入数据进行分块处理，将输入数据切成小块并逐块搬运和计算。
+由于 SPM 的容量有限，因此可能需要对输入数据进行分块处理，将输入数据切成小块并逐块搬运和计算。
 
 为了简化题目，KDT-DSL 中的数据块仅支持两种数据类型：
 
@@ -383,7 +383,7 @@ kdt.fill(x: Tile, value: float | bool)
 kdt.load(src: Tile, dst: Tile)
 ```
 
-TODO: 解释 out-of-bound 的行为，并在 simulator 里面实现
+`kdt.load` 和 `kdt.store` 都不支持越界访问（out-of-bound access），在越界时会提示 IndexError 错误。
 
 将显存上的数据块 `src` 搬运到 SPM 上的数据块 `dst` 中。
 
