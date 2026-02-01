@@ -117,9 +117,23 @@ class ASTVisitor(ast.NodeVisitor):
         value = self._visit_expr(node.value)
 
         # Handle different types of assignments
-        if isinstance(value, ir.Tile):
+        if isinstance(value, ir.TileStorage):
             # Tile assignment (e.g., a = kdt.alloc_spm(...))
             # Create symbol info
+            tile_storage: ir.TileStorage = value
+            tile_view: ir.Tile = tile_storage.get_view()
+            info = SymbolInfo(
+                name=var_name,
+                var_type=VarType.TILE,
+                dtype=tile_storage.dtype,
+                memory_space=tile_storage.space,
+                shape=tile_view.shape,
+                tile_view=tile_view,
+                storage=tile_storage
+            )
+            self.symbol_table.define(var_name, info)
+        elif isinstance(value, ir.Tile):
+            # Tile view assignment (alias for another tile)
             tile_view: ir.Tile = value
             storage = tile_view.storage
             info = SymbolInfo(
@@ -266,7 +280,7 @@ class ASTVisitor(ast.NodeVisitor):
         else:
             raise SyntaxError(f"Unsupported KDT-DSL function: kdt.{func_attr}")
 
-    def _handle_alloc_spm(self, node: ast.Call) -> ir.Tile:
+    def _handle_alloc_spm(self, node: ast.Call) -> ir.TileStorage:
         """Handle kdt.alloc_spm(shape, init_value=0, dtype='float32')."""
         # Check not in loop
         if self.loop_depth > 0:
@@ -301,7 +315,7 @@ class ASTVisitor(ast.NodeVisitor):
         view = storage.get_view()
         self._add_instruction(ir.Fill(view, init_value, loc=IRLoc(node)))
         self.spm_tile_storage_defs.append(storage)
-        return view
+        return storage
 
     def _handle_get_job_id(self, node: ast.Call) -> ir.Expr:
         """Handle kdt.get_job_id()."""
