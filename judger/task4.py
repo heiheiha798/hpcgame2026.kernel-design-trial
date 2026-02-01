@@ -7,10 +7,10 @@ def test_task4(testcase_id: int, players_kernel: kdt.KernelFunction, print_ir: b
     lib.set_random_seed(0)
 
     S_qo, S_kv, D, T = [
-        (1024, 2048, 128, 24095),
-        (1024, 4096, 128, 57826),
-        (1024, 4096, 64, 57826),
-        (1024, 4096, 192, 57826),
+        (1024, 128, 128, 8000),
+        (1024, 2048, 128, 36408),
+        (1024, 4096, 128, 72818),
+        (2048, 4096, 128, 145636),
     ][testcase_id]
 
     task_args = {
@@ -18,7 +18,7 @@ def test_task4(testcase_id: int, players_kernel: kdt.KernelFunction, print_ir: b
         'S_kv': S_kv,
         'D': D
     }
-    tpu_spec = kdt.TPUSpec(num_sms=16, load_store_latency=500, spm_size=528*1024)
+    tpu_spec = kdt.TPUSpec(num_sms=8, load_store_latency=1000, spm_size=640*1024)
     players_kernel_handler = lib.PlayersKernelHandler(
         players_kernel,
         task_args,
