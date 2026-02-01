@@ -723,7 +723,7 @@ class ASTVisitor(ast.NodeVisitor):
         
         elif isinstance(node, ast.UnaryOp):
             # Unary operation
-            operand = self._resolve_expr(node.operand)
+            operand = self._visit_expr(node.operand)
             if isinstance(node.op, ast.UAdd):
                 return operand  # Unary plus
             elif isinstance(node.op, ast.USub):
@@ -735,14 +735,14 @@ class ASTVisitor(ast.NodeVisitor):
 
         elif isinstance(node, ast.BinOp):
             # Binary operation
-            left = self._resolve_expr(node.left)
-            right = self._resolve_expr(node.right)
+            left = self._visit_expr(node.left)
+            right = self._visit_expr(node.right)
             op = self._binop_to_BinaryExprOp(node.op)
             return ir.BinaryExpr(op, left, right, loc=IRLoc(node))
 
         elif isinstance(node, ast.BoolOp):
             # Boolean operation (and/or)
-            values = [self._resolve_expr(v) for v in node.values]
+            values = [self._visit_expr(v) for v in node.values]
             if isinstance(node.op, ast.And):
                 op = ir.BinaryExprOp.LOGICAL_AND
             elif isinstance(node.op, ast.Or):
@@ -759,8 +759,8 @@ class ASTVisitor(ast.NodeVisitor):
             # Comparison operation
             if len(node.ops) != 1 or len(node.comparators) != 1:
                 raise UnsupportedFeatureError("Chained comparisons are not supported")
-            left = self._resolve_expr(node.left)
-            right = self._resolve_expr(node.comparators[0])
+            left = self._visit_expr(node.left)
+            right = self._visit_expr(node.comparators[0])
             op_node = node.ops[0]
             swap_ab = False
             if isinstance(op_node, ast.Lt):
