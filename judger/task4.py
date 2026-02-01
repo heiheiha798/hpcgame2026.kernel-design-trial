@@ -9,8 +9,8 @@ def test_task4(testcase_id: int, players_kernel: kdt.KernelFunction, print_ir: b
     S_qo, S_kv, D, T = [
         (1024, 128, 128, 8000),
         (1024, 2048, 128, 36408),
-        (1024, 4096, 128, 72818),
-        (2048, 4096, 128, 145636),
+        (1024, 4096, 128, 71234),
+        (2048, 4096, 128, 142469),
     ][testcase_id]
 
     task_args = {

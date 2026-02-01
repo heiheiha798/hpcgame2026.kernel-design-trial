@@ -7,8 +7,8 @@ def test_task3(testcase_id: int, players_kernel: kdt.KernelFunction, print_ir: b
     lib.set_random_seed(0)
 
     M, N, K, T = [
-        (512, 1024, 2560, 24095),
-        (2048, 512, 3072, 57826)
+        (512, 1024, 2560, 23272),
+        (2048, 512, 3072, 54613)
     ][testcase_id]
 
     task_args = {
