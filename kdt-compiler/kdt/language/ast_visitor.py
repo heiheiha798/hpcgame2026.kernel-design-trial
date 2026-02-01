@@ -76,6 +76,7 @@ class ASTVisitor(ast.NodeVisitor):
         self.current_instructions: List[ir.Instruction] = []
         self.kernel_name: Optional[str] = None
         self.loop_depth = 0  # Flag to detect alloc_spm in loops
+        self.if_depth = 0  # Flag to detect alloc_spm in `if`
         self.spm_tile_storage_defs: List[ir.TileStorage] = []
 
     def visit(self, node: ast.AST) -> Any:
@@ -232,16 +233,24 @@ class ASTVisitor(ast.NodeVisitor):
         old_instructions = self.current_instructions
         # Then block
         self.current_instructions = []
+        self.symbol_table.push_scope()
+        self.if_depth += 1
         for stmt in node.body:
             self.visit(stmt)
         then_instructions = self.current_instructions
+        self.symbol_table.pop_scope()
+        self.if_depth -= 1
         # Else block
         else_instructions = []
         if node.orelse:
             self.current_instructions = []
+            self.symbol_table.push_scope()
+            self.if_depth += 1
             for stmt in node.orelse:
                 self.visit(stmt)
             else_instructions = self.current_instructions
+            self.symbol_table.pop_scope()
+            self.if_depth -= 1
         # Restore old instructions, and create IfElse IR node
         self.current_instructions = old_instructions
         self._add_instruction(ir.IfElse(
@@ -286,6 +295,8 @@ class ASTVisitor(ast.NodeVisitor):
         # Check not in loop
         if self.loop_depth > 0:
             raise SemanticError("kdt.alloc_spm cannot be called inside a loop")
+        if self.if_depth > 0:
+            raise SemanticError("kdt.alloc_spm cannot be called inside an if statement")
 
         # Parse arguments
         args = self._parse_func_call_args(node, [
