@@ -40,6 +40,6 @@ def calculate_score(num_cycles: int, num_cycles_thres: int, is_correct: bool = T
     if num_cycles <= num_cycles_thres:
         return 100.0
     else:
-        score = 20 + (num_cycles_thres / num_cycles)**2 * 80.0
+        score = 10 + (num_cycles_thres / num_cycles)**4 * 90.0
         return score
     
