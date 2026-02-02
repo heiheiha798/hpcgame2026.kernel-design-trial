@@ -422,7 +422,7 @@ kdt.print(x: Tile, msg: str = "", print_only_if_job0: bool = False)
 - 请通过 `import kdt` 来导入 KDT-DSL，而不是 `from kdt import *` 或者 `import kdt as XXX` 这种方式。
 - 如果你看到了类似 `InternalError` 的报错，那说明编译器写错了，请联系出题人修复。
 - KDT-DSL 中的数据块没有对齐要求。你可以分配任意形状的数据块，KDT-TPU 会自动处理数据块的存储和访问。
-- KDT-DSL 支持 Python 的 for 循环（但仅支持 `for var in range(...)` 这种形式的循环），以及 if 语句。但不支持 while 循环、try-except 语句等其他控制流语句。
+- KDT-DSL 支持 Python 的 for 循环（但仅支持 `for var in range(...)` 这种形式的循环），以及 if 语句。但不支持 while 循环、try-except 语句等其他控制流语句，也不支持 multiple assignment（比如 `a, b = kdt.alloc_spm(...), kdt.alloc_spm(...)` 这种写法）与 Python 自带的 `min`, `max` 等函数。
 - 由于出题人精力有限，KDT-DSL 仅仅支持 Python 语法的一个子集。如果你看到编译过程中报错 `kdt.language.errors.XXXError`，那么很可能是因为你使用了 KDT-DSL 不支持的 Python 语法。请参考错误信息，修改你的代码。
   ~~饶了我吧，写这玩意的工作量跟一个编译原理的大 lab 一样，我已经献祭了一个周末了，呜呜呜   - intlsy~~
 
