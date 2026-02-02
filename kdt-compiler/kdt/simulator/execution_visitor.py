@@ -30,6 +30,9 @@ class HardwareQueue(enum.Enum):
     VXM = "VXM"
     MXM = "MXM"
 
+def pad_to(a: int, b: int):
+    return (a+b-1)//b*b
+
 class ExecutionVisitor(AutoRecursiveIRVisitor):
     """
     Visitor that executes KDT-DSL IR using NumPy.
@@ -384,7 +387,7 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
                 GetTileDataRequest(node.b),
                 GetTileDataRequest(node.out, is_output=True),
             ],
-            lambda chunks: math.ceil(chunks[0].shape[0]*chunks[0].shape[1]*chunks[1].shape[1] / self.tpu_spec.mxm_trpt),
+            lambda chunks: math.ceil(pad_to(chunks[0].shape[0], 128)*pad_to(chunks[0].shape[1], 16)*pad_to(chunks[1].shape[1], 128) / self.tpu_spec.mxm_trpt),
             HardwareQueue.MXM
         )
         is_accumulate = node.accumulate.accept(self)
