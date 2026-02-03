@@ -583,11 +583,50 @@ class ASTVisitor(ast.NodeVisitor):
             return self._resolve_expr(node)
         elif isinstance(node, ast.Subscript):
             return self._visit_subscript(node)
+        elif isinstance(node, ast.IfExp):
+            return self._visit_ifexp(node)
         else:
             raise UnsupportedFeatureError(
                 f"Unsupported expression type: {node.__class__.__name__}",
                 node
             )
+
+    def _visit_ifexp(self, node: ast.IfExp) -> ir.SelectionExpr:
+        """Handle inline if expression (ternary operator)."""
+        cond = self._resolve_expr(node.test)
+        true_expr = self._visit_expr(node.body)
+        false_expr = self._visit_expr(node.orelse)
+
+        if isinstance(true_expr, ir.Tile) and isinstance(false_expr, ir.Tile):
+            raise UnsupportedFeatureError(
+                """
+                Currently KDT-DSL does not support inline if expressions that return tiles.
+                Sorry for the inconvenience.
+
+                You may use The following workaround:
+                Code before:
+
+                a0 = alloc_spm((10, ))
+                a1 = alloc_spm((10, ))
+                a = a0 if cond else a1  # This is not supported!
+
+                Code after:
+
+                a01 = alloc_spm((2, 10, ))
+                a = a01[cond]
+
+                (note: Inline if expressions among expressions (instead of tiles) are supported.)
+                """,
+                node
+            )
+        elif isinstance(true_expr, ir.Expr) and isinstance(false_expr, ir.Expr):
+            return ir.SelectionExpr(cond, true_expr, false_expr, loc=IRLoc(node))
+        else:
+            raise TypeError(
+                f"Unsupported types in inline if expression: {type(true_expr)} vs {type(false_expr)}",
+                node
+            )
+        
 
     def _visit_subscript(self, node: ast.Subscript) -> Union[ir.Tile, ir.ConstantExpr]:
         """Handle subscript (slicing) operations."""

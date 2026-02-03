@@ -336,6 +336,29 @@ class CompareExpr(Expr):
             return left_val != right_val
         else:
             raise IRException(f"Unsupported operation: {self.op}")
+
+class SelectionExpr(Expr):
+    """Selection expression: cond ? true_expr : false_expr"""
+    def __init__(self, cond: Expr, true_expr: Expr, false_expr: Expr, **kwargs):
+        super().__init__(**kwargs)
+        self.cond = cond
+        self.true_expr = true_expr
+        self.false_expr = false_expr
+
+    def __repr__(self):
+        return f"SelectionExpr({self.cond}, {self.true_expr}, {self.false_expr})"
+    
+    def __str__(self) -> str:
+        return f"({self.cond} ? {self.true_expr} : {self.false_expr})"
+    
+    def as_constant(self) -> Optional[ExprValueT]:
+        cond_val = self.cond.as_constant()
+        if cond_val is None:
+            return None
+        if cond_val:
+            return self.true_expr.as_constant()
+        else:
+            return self.false_expr.as_constant()
         
 # ----------------------------------------------------------------------
 # Shape

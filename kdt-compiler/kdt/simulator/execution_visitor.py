@@ -10,6 +10,8 @@ import enum
 import time
 from typing import Dict, Any, Optional, Union, List, Tuple, Callable
 import numpy as np
+
+from ..ir import SelectionExpr
 from ..ir import Copy
 from kdt.ir import *
 from kdt.ir.ir_visitor import AutoRecursiveIRVisitor
@@ -152,6 +154,13 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
             return left != right
         else:
             raise InternalError(f"Unsupported compare expression operation: {op}")
+    
+    def visit_SelectionExpr(self, node: SelectionExpr) -> Any:
+        cond = node.cond.accept(self)
+        if cond:
+            return node.true_expr.accept(self)
+        else:
+            return node.false_expr.accept(self)
         
     # ----------------------------------------------------------------------
     # Tile and TileStorage visiting (no-op for execution)

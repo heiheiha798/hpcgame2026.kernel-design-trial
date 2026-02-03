@@ -21,6 +21,7 @@ from kdt.ir.ir import (
     UnaryExpr,
     BinaryExpr,
     CompareExpr,
+    SelectionExpr,
     # Shape and tile references
     Shape,
     TileStorage,
@@ -68,6 +69,7 @@ __all__ = [
     'UnaryExpr',
     'BinaryExpr',
     'CompareExpr',
+    'SelectionExpr',
     'Shape',
     'TileStorage',
     'Tile',

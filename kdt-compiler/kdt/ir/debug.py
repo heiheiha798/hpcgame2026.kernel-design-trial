@@ -40,6 +40,14 @@ class IRPrintor(IRVisitor):
         node.left.accept(self)
         node.right.accept(self)
         self.indent_level -= 1
+    
+    def visit_SelectionExpr(self, node: SelectionExpr):
+        self._print(str(node))
+        self.indent_level += 1
+        node.cond.accept(self)
+        node.true_expr.accept(self)
+        node.false_expr.accept(self)
+        self.indent_level -= 1
         
     def visit_TileStorage(self, node: TileStorage):
         self._print(str(node))
