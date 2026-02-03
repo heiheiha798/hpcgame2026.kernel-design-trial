@@ -118,6 +118,12 @@ class ASTVisitor(ast.NodeVisitor):
         var_name = target.id
         value = self._visit_expr(node.value)
 
+        current_scope = self.symbol_table.current_scope
+        if current_scope.parent is not None and current_scope.parent.lookup(var_name) is not None:
+            raise UnsupportedFeatureError("Currently KDT-DSL does not support variable shadowing (variables in different scopes having the same name)")
+        if current_scope.lookup(var_name):
+            raise UnsupportedFeatureError("Currently KDT-DSL does not support variable re-assignment. You may use IfExp (like `a = val0 if k == 0 else val1`) for scalars or indexing for tiles")
+
         # Handle different types of assignments
         if isinstance(value, ir.TileStorage):
             # Tile assignment (e.g., a = kdt.alloc_spm(...))
