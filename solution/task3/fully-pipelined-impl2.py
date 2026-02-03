@@ -3,13 +3,13 @@ from typing import Dict
 import kdt
 import torch
 
-def calculate_num_jobs_matmul(task_args: Dict[str, int]):
+def calculate_num_jobs_matmul_with_scale(task_args: Dict[str, int]):
     M, N, K = task_args['M'], task_args['N'], task_args['K']
     BLOCK_M, BLOCK_N, BLOCK_K = 128, 128, 64
     assert M % BLOCK_M == 0 and N % BLOCK_N == 0 and K % BLOCK_K == 0, "矩阵维度必须是块大小的整数倍"
     return (M // BLOCK_M) * (N // BLOCK_N)
     
-@kdt.kernel(num_jobs_calculator=calculate_num_jobs_matmul)
+@kdt.kernel(num_jobs_calculator=calculate_num_jobs_matmul_with_scale)
 def matmul_with_scale_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
     M = task_args['M']
     N = task_args['N']

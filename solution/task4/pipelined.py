@@ -3,12 +3,12 @@ from typing import Dict
 import kdt
 import torch
 
-def calculate_num_jobs_matmul(task_args: Dict[str, int]):
+def calculate_num_jobs_flash_attn(task_args: Dict[str, int]):
     S_qo = task_args['S_qo']
     BLOCK_Q = 128
     return S_qo // BLOCK_Q
     
-@kdt.kernel(num_jobs_calculator=calculate_num_jobs_matmul)
+@kdt.kernel(num_jobs_calculator=calculate_num_jobs_flash_attn)
 def flash_attention_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
     S_qo = task_args['S_qo']
     S_kv = task_args['S_kv']
