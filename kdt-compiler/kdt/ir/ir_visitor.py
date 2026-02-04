@@ -182,7 +182,7 @@ class AutoRecursiveIRVisitor(IRVisitor):
         node.dst.accept(self)
 
     def visit_Print(self, node: Print) -> Any:
-        node.tile.accept(self)
+        node.tile_or_expr.accept(self)
 
     # Program structure
     def visit_Block(self, node: Block) -> Any:

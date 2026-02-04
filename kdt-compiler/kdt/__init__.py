@@ -135,7 +135,7 @@ def store(src: Tile, dst: Tile):
     _raise_outside_kernel("store")
 
 # Debugging
-def print(x: Tile, msg: str = "", print_only_if_job0: bool = False):
+def print(x: Union[Tile, kdt.ir.Expr], msg: str = "", print_only_if_job0: bool = False):
     _raise_outside_kernel("print")
 
 # ----------------------------------------------------------------------

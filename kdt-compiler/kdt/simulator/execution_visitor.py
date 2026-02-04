@@ -533,14 +533,18 @@ class ExecutionVisitor(AutoRecursiveIRVisitor):
     def visit_Print(self, node: Print):
         if node.print_only_if_job0 and self.context.job_id != 0:
             return
-        [tile_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
-            [
-                GetTileDataRequest(node.tile),
-            ],
-            lambda x: 0,
-            update_isu_issue_cycle=False
-        )
-        print(f"[Job {self.context.job_id}] {node.msg}: {tile_data}")
+        if isinstance(node.tile_or_expr, Tile):
+            [tile_data], issue_cycle = self._get_tile_data_and_issuable_cycle_and_update_release_cycle(
+                [
+                    GetTileDataRequest(node.tile_or_expr),
+                ],
+                lambda x: 0,
+                update_isu_issue_cycle=False
+            )
+            print(f"[Job {self.context.job_id}] {node.msg}: {tile_data}")
+        else:
+            value = node.tile_or_expr.accept(self)
+            print(f"[Job {self.context.job_id}] {node.msg}: {value}")
 
     def visit_Block(self, node: Block):
         for instr in node.instructions:

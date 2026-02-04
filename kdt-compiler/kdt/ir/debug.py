@@ -147,7 +147,7 @@ class IRPrintor(IRVisitor):
     def visit_Print(self, node: Print):
         self._print(str(node))
         self.indent_level += 1
-        node.tile.accept(self)
+        node.tile_or_expr.accept(self)
         self.indent_level -= 1
     
     def visit_Block(self, node: Block):

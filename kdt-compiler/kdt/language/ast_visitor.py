@@ -541,12 +541,15 @@ class ASTVisitor(ast.NodeVisitor):
         elif method_name == 'print':
             # print(x, msg="", print_only_if_job0=False)
             args = self._parse_func_call_args(node, [
-                FuncArg("x", InterpretOptions.TILE),
+                FuncArg("x", InterpretOptions.NONE),
                 FuncArg("msg", InterpretOptions.STRING, ""),
                 FuncArg("print_only_if_job0", InterpretOptions.CONST_BOOL, False)
             ])
+            tile_or_expr = self._visit_expr(args['x'])
+            if not isinstance(tile_or_expr, ir.Tile) and not isinstance(tile_or_expr, ir.Expr):
+                raise TypeError("`kdt.print`'s first argument must be a Tile or an Expr", node)
             instr = ir.Print(
-                args['x'],
+                tile_or_expr,
                 args['msg'],
                 args['print_only_if_job0'],
                 loc=IRLoc(node)

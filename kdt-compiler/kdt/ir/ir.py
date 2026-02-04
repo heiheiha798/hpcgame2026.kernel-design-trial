@@ -738,14 +738,14 @@ class Print(Instruction):
     kdt.print(...)
     Debug print instruction.
     """
-    def __init__(self, tile: Tile, msg: str, print_only_if_job0: bool, **kwargs):
+    def __init__(self, tile_or_expr: Union[Tile, Expr], msg: str, print_only_if_job0: bool, **kwargs):
         super().__init__(**kwargs)
-        self.tile = tile
+        self.tile_or_expr = tile_or_expr
         self.msg = msg
         self.print_only_if_job0 = print_only_if_job0
 
     def __repr__(self):
-        return f"Print(tile={self.tile}, msg={self.msg}, print_only_if_job0={self.print_only_if_job0})"
+        return f"Print(tile_or_expr={self.tile_or_expr}, msg={self.msg}, print_only_if_job0={self.print_only_if_job0})"
 
 # ----------------------------------------------------------------------
 # Program structure
