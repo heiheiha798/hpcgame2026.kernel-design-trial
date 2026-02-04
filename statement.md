@@ -410,10 +410,10 @@ kdt.store(src: Tile, dst: Tile)
 #### `kdt.print`
 
 ```python
-kdt.print(x: Tile, msg: str = "", print_only_if_job0: bool = False)
+kdt.print(x: Union[Tile, ir.Expr], msg: str = "", print_only_if_job0: bool = False)
 ```
 
-打印调试信息 `msg`，以及数据块 `x` 中的内容。如果参数 `print_only_if_job0` 为 True，则仅在当前 Job ID 为 0 时打印该信息，否则所有 Job 都会打印该信息。
+打印调试信息 `msg`，以及数据块（或标量表达式） `x` 中的内容。如果参数 `print_only_if_job0` 为 True，则仅在当前 Job ID 为 0 时打印该信息，否则所有 Job 都会打印该信息。
 
 ### 一些限制
 
