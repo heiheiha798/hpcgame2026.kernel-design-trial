@@ -3,6 +3,7 @@ AST visitor for transforming Python AST to KDT-DSL IR.
 """
 
 import ast
+import os
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union, Tuple
 import dataclasses
@@ -119,9 +120,9 @@ class ASTVisitor(ast.NodeVisitor):
         value = self._visit_expr(node.value)
 
         current_scope = self.symbol_table.current_scope
-        if current_scope.parent is not None and current_scope.parent.lookup(var_name) is not None:
+        if current_scope.parent is not None and current_scope.parent.lookup(var_name) is not None and os.getenv("KDT_ENABLE_VARIABLE_SHADOWING", "0") != "1":
             raise UnsupportedFeatureError("Currently KDT-DSL does not support variable shadowing (variables in different scopes having the same name)")
-        if current_scope.lookup(var_name):
+        if current_scope.lookup(var_name, omit_parent=True):
             raise UnsupportedFeatureError("Currently KDT-DSL does not support variable re-assignment. You may use IfExp (like `a = val0 if k == 0 else val1`) for scalars or indexing for tiles")
 
         # Handle different types of assignments

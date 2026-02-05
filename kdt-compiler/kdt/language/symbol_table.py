@@ -75,11 +75,11 @@ class Scope:
             raise SymbolError(f"Symbol '{name}' already defined in this scope")
         self.symbols[name] = info
 
-    def lookup(self, name: str) -> Optional[SymbolInfo]:
+    def lookup(self, name: str, omit_parent: bool = False) -> Optional[SymbolInfo]:
         """Look up a symbol in this scope or parent scopes."""
         if name in self.symbols:
             return self.symbols[name]
-        if self.parent:
+        if not omit_parent and self.parent:
             return self.parent.lookup(name)
         return None
 
