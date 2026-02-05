@@ -425,14 +425,16 @@ kdt.print(x: Union[Tile, ir.Expr], msg: str = "", print_only_if_job0: bool = Fal
 - KDT-DSL 支持 Python 的 for 循环（但仅支持 `for var in range(...)` 这种形式的循环），以及 if 语句。但不支持 while 循环、try-except 语句等其他控制流语句，也不支持 multiple assignment（比如 `a, b = kdt.alloc_spm(...), kdt.alloc_spm(...)` 这种写法）与 Python 自带的 `min`, `max` 等函数。
 - 由于出题人精力有限，KDT-DSL 仅仅支持 Python 语法的一个子集。如果你看到编译过程中报错 `kdt.language.errors.XXXError`，那么很可能是因为你使用了 KDT-DSL 不支持的 Python 语法。请参考错误信息，修改你的代码。
   ~~饶了我吧，写这玩意的工作量跟一个编译原理的大 lab 一样，我已经献祭了一个周末了，呜呜呜   - intlsy~~
-- 现在 KDT-DSL 的前端会对每一个 `if` 和 `for` 均创建一个新的作用域（scope）。因此，在 `if` 或 `for` 语句内部定义的变量，在语句外部是不可见的；反之亦然。而且，KDT-DSL 中的标量变量不支持赋值。也就是说，这份代码：
+- 现在 KDT-DSL 的前端会对每一个 `if` 和 `for` 均创建一个新的作用域（scope），并且，KDT-DSL 中的标量变量不支持赋值。也就是说，这份代码：
   ```python3
   x = 0
   if True:
     x = 1
   kdt.print(x)
   ```
-  会输出 0。为了防止大家写错代码，KDT-DSL 默认情况下会禁止在 `if` 或 `for` 语句内部访问外部定义的变量（也即，不允许 variable shadowing）。你可以通过定义 `KDT_ENABLE_VARIABLE_SHADOWING=1` 来允许这种行为。线上评测系统默认开启这个选项。
+  相当于在 `if` 内部重新定义了一个新的变量 `x`，而外部的 `x` 并没有被修改，因此最终 `x` 的值仍为 0。这份代码会输出 0。
+  为了防止大家写错代码，KDT-DSL 默认情况下会禁止在 `if` 或 `for` 语句内部创建与外部同名的变量（也即，不允许 variable shadowing）。你可以通过定义 `KDT_ENABLE_VARIABLE_SHADOWING=1` 来允许这种行为。
+  为了兼容先前的代码，线上评测系统默认开启这个选项。
 
 
 ## KDT-DSL 例子
