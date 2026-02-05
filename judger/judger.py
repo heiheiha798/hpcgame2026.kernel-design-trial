@@ -15,12 +15,13 @@ class TaskSpec:
     task_name: str
     tester: Callable    # test_taskX
     num_testcases: int
+    score: float
 
 all_tasks = [
-    TaskSpec('vector add', test_task1, 2),
-    TaskSpec('matmul', test_task2, 2),
-    TaskSpec('matmul w/ fine grain scale', test_task3, 2),
-    TaskSpec('flash attention', test_task4, 4),
+    TaskSpec('vector add', test_task1, 2, 10),
+    TaskSpec('matmul', test_task2, 2, 20),
+    TaskSpec('matmul w/ fine grain scale', test_task3, 2, 30),
+    TaskSpec('flash attention', test_task4, 4, 40),
 ]
 
 def main(args: argparse.Namespace):
@@ -59,7 +60,10 @@ def main(args: argparse.Namespace):
         for testcase_idx in range(task_spec.num_testcases):
             score = task_spec.tester(testcase_idx, players_kernel, args.print_ir)
             score_of_task += score * (1.0 / task_spec.num_testcases)
-        total_score += score_of_task
+        cur_task_score = score_of_task / 100.0 * task_spec.score
+        total_score += cur_task_score
+        print(f"Task {task_idx} ({task_spec.task_name}) score: {cur_task_score:.1f} / {task_spec.score}")
+    print(f"Total score: {total_score:.1f} / 100.0")
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="KDT-TPU Kernel Judger")
