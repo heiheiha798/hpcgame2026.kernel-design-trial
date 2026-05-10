@@ -1,0 +1,51 @@
+from typing import Dict
+
+import kdt
+
+
+def calculate_num_jobs_matmul(task_args: Dict[str, int]) -> int:
+    m, n, k = task_args["M"], task_args["N"], task_args["K"]
+    block_m, block_n, block_k = 128, 128, 256
+    assert m % block_m == 0 and n % block_n == 0 and k % block_k == 0, (
+        "matrix dimensions must be multiples of the block size"
+    )
+    return (m // block_m) * (n // block_n)
+
+
+@kdt.kernel(num_jobs_calculator=calculate_num_jobs_matmul)
+def matmul_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
+    n = task_args["N"]
+    k = task_args["K"]
+    block_m = 128
+    block_n = 128
+    block_k = 256
+
+    job_id = kdt.get_job_id()
+    block_row = job_id // (n // block_n)
+    block_col = job_id % (n // block_n)
+
+    row_start = block_row * block_m
+    col_start = block_col * block_n
+
+    a_tile = kdt.alloc_spm((block_m, block_k), dtype="float32")
+    b_tile = kdt.alloc_spm((block_k, block_n), dtype="float32")
+    c_tile = kdt.alloc_spm((block_m, block_n), dtype="float32", init_value=0)
+
+    cur_a_global = io_tensors["A"][row_start : row_start + block_m, :]
+    cur_b_global = io_tensors["B"][:, col_start : col_start + block_n]
+    cur_c_global = io_tensors["C"][row_start : row_start + block_m, col_start : col_start + block_n]
+
+    for k_block_id in range(k // block_k):
+        k_start = k_block_id * block_k
+        k_end = k_start + block_k
+
+        kdt.load(cur_a_global[:, k_start:k_end], a_tile)
+        kdt.load(cur_b_global[k_start:k_end, :], b_tile)
+        kdt.matmul(a_tile, b_tile, c_tile, accumulate=(k_block_id != 0))
+
+    kdt.store(c_tile, cur_c_global)
+
+
+def get_kernel(task_id: int):
+    assert task_id == 2
+    return matmul_kernel
