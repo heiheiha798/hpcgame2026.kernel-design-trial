@@ -644,7 +644,7 @@ KDT-TPU 的 SM 数量为 32，每个 SM 的 SPM 大小为 528 KB，$L_{mem} = 10
 | 1          | $512, 1024, 2560$       | 23272             |
 | 2          | $2048, 512, 3072$       | 54613             |
 
-备注：DeepSeek 在其 DeepSeek-V3 大模型中，便十分具有创新性地使用了这种“细粒度缩放”的矩阵乘法，将 `A` 和 `B` 分别量化为 8-bit 浮点数，并使用细粒度的 float32 缩放因子进行缩放，从而在保证模型精度的同时，大幅提升了矩阵乘法的计算效率（因为 8-bit 的矩阵乘法理论上比 16-bit 的快一倍）与存储效率，详见论文 https://arxiv.org/abs/2305.13245 。 DeepSeek 公司也在其开源的 [DeepGEMM](https://github.com/deepseek-ai/DeepGEMM) 仓库中实现了这种矩阵乘法。
+备注：DeepSeek 在其 DeepSeek-V3 大模型中，便十分具有创新性地使用了这种“细粒度缩放”的矩阵乘法，将 `A` 和 `B` 分别量化为 8-bit 浮点数，并使用细粒度的 float32 缩放因子进行缩放，从而在保证模型精度的同时，大幅提升了矩阵乘法的计算效率（因为 8-bit 的矩阵乘法理论上比 16-bit 的快一倍）与存储效率，详见论文 https://arxiv.org/abs/2412.19437 。 DeepSeek 公司也在其开源的 [DeepGEMM](https://github.com/deepseek-ai/DeepGEMM) 仓库中实现了这种矩阵乘法。
 
 ### 任务 4：Flash Attention 算法
 

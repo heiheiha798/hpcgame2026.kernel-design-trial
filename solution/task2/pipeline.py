@@ -35,10 +35,10 @@ def matmul_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
     cur_C_global = io_tensors['C'][row_start: row_start+BLOCK_M, col_start: col_start+BLOCK_N]
 
     # Load the first tile
-    cur_A_tile = A_tile[0]
-    cur_B_tile = B_tile[0]
-    kdt.load(cur_A_global[:, 0*BLOCK_K: 1*BLOCK_K], cur_A_tile)
-    kdt.load(cur_B_global[0*BLOCK_K: 1*BLOCK_K, :], cur_B_tile)
+    stage0_A_tile = A_tile[0]
+    stage0_B_tile = B_tile[0]
+    kdt.load(cur_A_global[:, 0*BLOCK_K: 1*BLOCK_K], stage0_A_tile)
+    kdt.load(cur_B_global[0*BLOCK_K: 1*BLOCK_K, :], stage0_B_tile)
     
     for k in range(0, K//BLOCK_K):
         # Load the next tile
@@ -48,9 +48,9 @@ def matmul_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
             kdt.load(cur_A_global[:, (k+1)*BLOCK_K: (k+2)*BLOCK_K], nxt_A_tile)
             kdt.load(cur_B_global[(k+1)*BLOCK_K: (k+2)*BLOCK_K, :], nxt_B_tile)
         # Compute on the current tile
-        cur_A_tile = A_tile[k % NUM_STAGES]
-        cur_B_tile = B_tile[k % NUM_STAGES]
-        kdt.matmul(cur_A_tile, cur_B_tile, C_tile, accumulate=True)
+        active_A_tile = A_tile[k % NUM_STAGES]
+        active_B_tile = B_tile[k % NUM_STAGES]
+        kdt.matmul(active_A_tile, active_B_tile, C_tile, accumulate=True)
 
     kdt.store(C_tile, cur_C_global)
 
